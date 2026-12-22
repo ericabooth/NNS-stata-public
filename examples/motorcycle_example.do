@@ -25,7 +25,9 @@
 clear all
 set more off
 set scheme sj
-adopath + "code"
+// Use the copy of the command in this repository, ahead of any installed copy.
+// The absolute path keeps working if a later line changes the folder.
+adopath ++ "`c(pwd)'/code"
 cap mkdir "manuscript"
 
 // Featured partition depth for the single-run figures and slope table.

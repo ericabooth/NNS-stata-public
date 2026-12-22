@@ -1,6 +1,6 @@
-*! version 1.0.0  18jul2026
+*! version 1.0.0  18jul2026  Eric A. Booth, Sr Researcher, Texas 2036
 *! nnsreg_estat: clean rejection of unsupported estat calls after nnsreg
-*! Author: Eric A. Booth (Senior Researcher, Texas 2036, eric.a.booth@gmail.com)
+*! Support: eric.a.booth@gmail.com
 
 program define nnsreg_estat
     version 16.0

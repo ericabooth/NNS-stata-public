@@ -17,7 +17,9 @@
 *! Writes manuscript/table_coverage.csv and manuscript/table_altclust.csv.
 clear all
 set more off
-adopath + "code"
+// Use the copy of the command in this repository, ahead of any installed copy.
+// The absolute path keeps working if a later line changes the folder.
+adopath ++ "`c(pwd)'/code"
 
 // Defines nns_simdata (also rewrites the canonical datasets; harmless here).
 do "examples/simulated_data.do"

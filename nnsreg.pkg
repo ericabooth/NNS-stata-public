@@ -7,9 +7,10 @@ d data-driven knots. Includes predict and estat postestimation and the
 d three example datasets used in the help file (copy them to the current
 d folder with net get nnsreg).
 d
-d Author: Eric A. Booth
+d Author: Eric A. Booth, Sr Researcher, Texas 2036
+d Support: eric.a.booth@gmail.com
 d Requires: Stata 16
-d Distribution-Date: 20261114
+d Distribution-Date: 20261222
 d License: MIT
 f code/nnsreg.ado
 f code/nnsreg_p.ado

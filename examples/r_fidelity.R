@@ -18,7 +18,7 @@
 #           export delimited time accel connect_fit ols_fit using moto_for_r.csv, replace
 # Output: prints a small table and writes moto_rfidelity.csv.
 #
-# Reference implementation: NNS package (Viole), version 13.1.
+# Reference implementation: NNS package (Viole), version 14.3.1.
 
 suppressMessages(library(NNS))
 
@@ -26,8 +26,8 @@ args <- commandArgs(trailingOnly = TRUE)
 csv <- if (length(args) >= 1) args[1] else "moto_for_r.csv"
 d <- read.csv(csv)
 
-# Stata nnsreg connect at order 3 places 13 interior knots on these data.
-stata_connect_knots <- 13
+# Stata nnsreg connect at order 3 places 15 interior knots on these data.
+stata_connect_knots <- 15
 
 get_r_fit <- function(ord) {
     f <- NNS.reg(d$time, d$accel, order = ord, plot = FALSE)

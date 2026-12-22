@@ -1,6 +1,9 @@
-*! version 1.1.0  17jul2026
+*! version 1.2.0  22dec2026  Eric A. Booth, Sr Researcher, Texas 2036
 *! nnsreg_p: Post-estimation predict program for nnsreg
-*! Author: Eric A. Booth (Senior Researcher, Texas 2036, eric.a.booth@gmail.com)
+*! Support: eric.a.booth@gmail.com
+*! 1.2.0: compare the regressor with e(xmin) and e(xmax) at full precision,
+*!        so observations at the ends of the estimation sample are no longer
+*!        reported as out of range; build the basis from e(knotmat).
 *! 1.1.0: note out-of-range scoring, since the terminal spline segments
 *!        extrapolate linearly beyond the estimation-sample range of the
 *!        regressor.
@@ -40,10 +43,13 @@ program define nnsreg_p
     quietly gen double `sp_1' = `indepvar' if `touse'
     local sp_vars `sp_1'
     
+    if `num_knots' > 0 {
+        tempname K
+        matrix `K' = e(knotmat)
+    }
     forvalues j = 1/`num_knots' {
-        local k : word `j' of `knots'
         tempvar sp_`=`j'+1'
-        quietly gen double `sp_`=`j'+1'' = cond(`indepvar' > `k', `indepvar' - `k', 0) if `touse'
+        quietly gen double `sp_`=`j'+1'' = cond(`indepvar' > `K'[`j', 1], `indepvar' - `K'[`j', 1], 0) if `touse'
         local sp_vars `sp_vars' `sp_`=`j'+1''
     }
 
@@ -57,7 +63,10 @@ program define nnsreg_p
     // Note out-of-range scoring: the terminal segments extrapolate linearly
     // beyond the estimation-sample range stored in e(xmin)/e(xmax).
     if "`e(xmin)'" != "" & "`e(xmax)'" != "" {
-        quietly count if `touse' & (`indepvar' < `e(xmin)' | `indepvar' > `e(xmax)')
+        tempname xlo xhi
+        scalar `xlo' = e(xmin)
+        scalar `xhi' = e(xmax)
+        quietly count if `touse' & (`indepvar' < scalar(`xlo') | `indepvar' > scalar(`xhi'))
         if r(N) > 0 {
             di as text "note: `r(N)' observation(s) scored outside the " ///
                 "estimation-sample range of `indepvar'; the terminal " ///

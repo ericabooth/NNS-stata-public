@@ -1,6 +1,20 @@
-*! version 1.3.3  09nov2026
+*! version 1.4.0  22dec2026  Eric A. Booth, Sr Researcher, Texas 2036
 *! nnsreg: Nonlinear Nonparametric Statistics using Partial Moments in Stata
-*! Author: Eric A. Booth (Senior Researcher, Texas 2036, eric.a.booth@gmail.com)
+*! Support: eric.a.booth@gmail.com
+*! 1.4.0: RESULTS CHANGE at order(3) and above, and wherever the outcome or
+*!        the regressor has tied values.  Every group in the recursive
+*!        partition now has its own identifier; before, some groups were
+*!        pooled from the third generation on.  Regression points that share
+*!        an x value are merged with weights equal to their group sizes, and
+*!        a boundary value taken from the observations at the smallest or
+*!        largest x is their mean (or median), not the mean of the distinct
+*!        values.  Tied regression points no longer depend on the sort seed.
+*!        New: typing nnsreg without arguments redisplays the results, so
+*!        the bootstrap prefix works; e(order_used) and e(N_groups).  Fixed:
+*!        string cluster variables; the message for a single cluster; false
+*!        out-of-range notes from predict; earlier e() results are kept when
+*!        nnsreg stops with an error; generate() and the graph no longer need
+*!        nnsreg_p.ado, and a note says so when that file is missing.
 *! 1.3.3: knots are written with %21.0g and a period decimal point, so
 *!        nnsreg runs under -set dp comma- and keeps full knot precision on
 *!        any scale of x; the default graph takes its colors from the graph
@@ -28,8 +42,14 @@
 
 program define nnsreg, eclass
     version 16.0
+    if replay() {
+        if "`e(cmd)'" != "nnsreg" error 301
+        syntax [, Level(cilevel) SLOPes]
+        nnsreg_display, level(`level') `slopes'
+        exit
+    }
     local nns_cmdline "nnsreg `0'"
-    syntax varlist(min=2 max=2) [if] [in] [, ///
+    syntax varlist(min=2 max=2 numeric) [if] [in] [, ///
         ORDer(integer 3) ///
         NOIse(string) ///
         METHod(string) ///
@@ -116,7 +136,7 @@ program define nnsreg, eclass
     // The partition, spline regression, stored range, generated values, and
     // segment counts must use the same observations.  regress drops missing
     // cluster identifiers, so remove them before the partition is built.
-    if "`clustvar'" != "" markout `touse' `clustvar'
+    if "`clustvar'" != "" markout `touse' `clustvar', strok
     gettoken depvar indepvar : varlist
     local indepvar = strtrim("`indepvar'")
 
@@ -139,7 +159,9 @@ program define nnsreg, eclass
     tempname b_nns knotmat
     local knots ""
     local nnsfail ""
-    mata: nns_reg_mata("`depvar'", "`indepvar'", "`touse'", `order', `minobs', "`noise'", "`partition'", "`b_nns'", "knots", "`knotmat'", "nnsfail")
+    local order_used ""
+    local n_groups ""
+    mata: nns_reg_mata("`depvar'", "`indepvar'", "`touse'", `order', `minobs', "`noise'", "`partition'", "`b_nns'", "knots", "`knotmat'", "nnsfail", "order_used", "n_groups")
 
     // Degenerate support (near-constant regressor, or a partition that
     // collapses to a single point) is reported by the Mata core as a
@@ -159,9 +181,8 @@ program define nnsreg, eclass
     local coef_names `indepvar'
 
     forvalues j = 1/`num_knots' {
-        local k : word `j' of `knots'
         tempvar sp_`=`j'+1'
-        quietly gen double `sp_`=`j'+1'' = cond(`indepvar' > `k', `indepvar' - `k', 0) if `touse'
+        quietly gen double `sp_`=`j'+1'' = cond(`indepvar' > `knotmat'[`j', 1], `indepvar' - `knotmat'[`j', 1], 0) if `touse'
         local sp_vars `sp_vars' `sp_`=`j'+1''
         local coef_names `coef_names' knot`j'
     }
@@ -169,6 +190,10 @@ program define nnsreg, eclass
     // 5. Fit spline model by OLS to set up e() structure.  For method(ols)
     // any user vce() is applied here; for method(connect) the OLS fit is only
     // scaffolding for the basis and degrees of freedom, so it stays plain.
+    // Earlier e() results are held until the fit succeeds, so a call that
+    // stops with an error leaves them in place.
+    tempname prior
+    _estimates hold `prior', restore nullok
     if "`method'" == "ols" {
         quietly regress `depvar' `sp_vars' if `touse', `vce'
     }
@@ -180,12 +205,20 @@ program define nnsreg, eclass
     local r2_ols = e(r2)
     local rmse_ols = e(rmse)
 
+    if "`clustvar'" != "" {
+        if e(N_clust) < 2 {
+            di as error "vce(cluster `clustvar') needs at least 2 clusters in the estimation sample"
+            exit 2001
+        }
+    }
+
     // A saturated spline leaves no residual degrees of freedom; stop with a
     // clear message rather than dividing by zero below.
     if `df_r' <= 0 {
         di as error "the spline saturates the data (no residual degrees of freedom); increase N, lower order(), or raise minobs()"
         exit 198
     }
+    _estimates unhold `prior', not
 
     // 6. Handle estimation methods
     if "`method'" == "connect" {
@@ -194,9 +227,7 @@ program define nnsreg, eclass
 
         // Calculate NNS fitted values and scale e(V)
         tempvar y_hat res
-        quietly predict double `y_hat' if `touse'
-        // Overwrite standard predictions temporarily with NNS connect values
-        // to calculate NNS residuals
+        quietly gen double `y_hat' = .
         mata: nns_calc_fitted("`sp_vars'", "`b_nns'", "`touse'", "`y_hat'")
         quietly gen double `res' = `depvar' - `y_hat' if `touse'
 
@@ -215,7 +246,7 @@ program define nnsreg, eclass
         // (degenerate, all-zero) covariance and warn instead of crashing.
         tempname V_nns
         if `s2_ols' == 0 {
-            di as text "note: the linear-spline fit is perfect in sample; reported standard errors are degenerate"
+            di as text "note: a least-squares spline on these knots fits the sample exactly, so the heuristic standard errors are zero"
             matrix `V_nns' = e(V)
         }
         else {
@@ -286,6 +317,8 @@ program define nnsreg, eclass
     ereturn local noise "`noise'"
     ereturn local partition "`partition'"
     ereturn scalar order = `order'
+    ereturn scalar order_used = `order_used'
+    ereturn scalar N_groups = `n_groups'
     ereturn scalar minobs = `minobs'
     ereturn local knots "`knots'"
     // regress supplies postestimation hooks for its original spline terms.
@@ -311,49 +344,41 @@ program define nnsreg, eclass
     // delta-method standard errors from e(V).  Same conditional-on-knots
     // caveat as the coefficient standard errors.
     tempname segmat
-    mata: nns_build_segments("`touse'", "`indepvar'", "knots", "`segmat'")
+    mata: nns_build_segments("`touse'", "`indepvar'", "`segmat'")
     matrix colnames `segmat' = x_lo x_hi slope se n
     ereturn matrix segments = `segmat'
 
-    // 9. Generate fitted values if requested
+    // 9. Generate fitted values if requested.  They come from the spline terms
+    // still in memory, so neither generate() nor the graph needs predict.
     if "`generate'" != "" {
-        quietly predict double `generate' if `touse'
+        quietly gen double `generate' = .
+        mata: nns_calc_fitted("`sp_vars'", "e(b)", "`touse'", "`generate'")
         label variable `generate' "NNS fitted values for `depvar' (`method')"
     }
 
     // 10. Display regression output
-    local ylab : variable label `depvar'
-    if `"`ylab'"' == "" local ylab "`depvar'"
-    local xlab : variable label `indepvar'
-    if `"`xlab'"' == "" local xlab "`indepvar'"
+    nnsreg_display, level(`level') `slopes'
 
-    di ""
-    di as text "Nonlinear Nonparametric Statistics (NNS) Regression"
-    di as text "Dependent variable:   " as result "`depvar'"
-    di as text "Independent variable: " as result "`indepvar'"
-    di as text "Method:               " as result "`method'"
-    di as text "Noise reduction:      " as result "`noise'"
-    di as text "Partition:            " as result "`partition'"
-    di as text "Order:                " as result "`order'"
-    di as text "Number of obs:        " as result "`N'"
-    di as text "R-squared:            " as result %6.4f e(r2)
-    di as text "Root MSE:             " as result %6.4f e(rmse)
-    di ""
-    ereturn display, level(`level')
-    if "`method'" == "connect" {
-        di as text "note: connect-fit standard errors are heuristic references from a " ///
-            "rescaled OLS spline covariance; they are not estimator-specific tests."
-    }
-
-    // Optional per-segment slope table.
-    if "`slopes'" != "" {
-        nnsreg_slopes, level(`level')
+    // predict after nnsreg runs nnsreg_p.ado; say so now if it is missing
+    capture which nnsreg_p
+    if _rc {
+        capture program list nnsreg_p
+        if _rc {
+            di as text "note: nnsreg_p.ado was not found on the ado-path, so predict will not run after nnsreg; " ///
+                "install the whole package, or keep its files together in a folder on the ado-path."
+        }
     }
 
     // 11. Draw plot
     if "`noplot'" == "" {
+        local ylab : variable label `depvar'
+        if `"`ylab'"' == "" local ylab "`depvar'"
+        local xlab : variable label `indepvar'
+        if `"`xlab'"' == "" local xlab "`indepvar'"
+
         tempvar fitted
-        quietly predict double `fitted' if `touse'
+        quietly gen double `fitted' = .
+        mata: nns_calc_fitted("`sp_vars'", "e(b)", "`touse'", "`fitted'")
 
         // Colors come from the current graph scheme.  The opt-in
         // tx2036style option applies the Texas 2036 house colors:
@@ -389,6 +414,38 @@ program define nnsreg, eclass
             legend(label(1 "Observed") label(2 "NNS fit") ring(0) position(11) ///
                 rows(2) size(small) region(lcolor(none))) ///
             `bgopt' `graph_opts'
+    }
+end
+
+// Display the current nnsreg results (after estimation and on replay).
+program define nnsreg_display
+    syntax [, Level(cilevel) SLOPes]
+
+    local order_used = e(order_used)
+    local early ""
+    if `order_used' < e(order) local early " (splitting ended at order `order_used')"
+
+    di ""
+    di as text "Nonlinear Nonparametric Statistics (NNS) Regression"
+    di as text "Dependent variable:   " as result "`e(depvar)'"
+    di as text "Independent variable: " as result "`e(indepvar)'"
+    di as text "Method:               " as result "`e(method)'"
+    di as text "Noise reduction:      " as result "`e(noise)'"
+    di as text "Partition:            " as result "`e(partition)'"
+    di as text "Order:                " as result e(order) as text "`early'"
+    di as text "Number of obs:        " as result e(N)
+    di as text "R-squared:            " as result %6.4f e(r2)
+    di as text "Root MSE:             " as result %6.4f e(rmse)
+    di ""
+    ereturn display, level(`level')
+    if "`e(vce)'" == "heuristic" {
+        di as text "note: connect-fit standard errors are heuristic references from a " ///
+            "rescaled OLS spline covariance; they are not estimator-specific tests."
+    }
+
+    // Optional per-segment slope table.
+    if "`slopes'" != "" {
+        nnsreg_slopes, level(`level')
     }
 end
 
@@ -473,11 +530,25 @@ real scalar nns_median(real colvector v)
     }
 }
 
-// Simple Mean calculator
+// Simple Mean calculator.  The quad-precision sum keeps the mean, and so the
+// partition, from depending on the sort order of the data.
 real scalar nns_mean(real colvector v)
 {
     if (rows(v) == 0) return(.)
-    return(sum(v) / rows(v))
+    return(quadsum(v) / rows(v))
+}
+
+// Center chosen by noise(): mean or median
+real scalar nns_center(real colvector v, string scalar noise)
+{
+    if (noise == "median") return(nns_median(v))
+    return(nns_mean(v))
+}
+
+// Two values of v closer than this differ only by rounding in a computed mean
+real scalar nns_roundoff(real colvector v)
+{
+    return(8 * epsilon(max(abs(v))))
 }
 
 // Simple Linear Regression (returns intercept, slope)
@@ -506,50 +577,45 @@ real rowvector nns_fast_lm(real colvector x, real colvector y)
     return(res)
 }
 
-// Consolidate duplicate X values by averaging Y values
-void nns_consolidate(real colvector rx, real colvector ry, real colvector urx, real colvector ury)
+// Merge points that share an x value: one point per distinct x, with y the
+// average weighted by w.  Values of x within tol of each other differ only by
+// rounding and count as equal.
+void nns_consolidate(real colvector rx, real colvector ry, real colvector w,
+                     real scalar tol, real colvector urx, real colvector ury,
+                     real colvector uw)
 {
-    real colvector idx
-    real scalar i, n, count, sum_y, p
+    real colvector idx, sx, sy, sw
+    real scalar i, first, n, count
 
-    idx = order(rx, 1)
-    rx = rx[idx]
-    ry = ry[idx]
-    n = rows(rx)
-
-    if (n <= 1) {
-        urx = rx
-        ury = ry
-        return
-    }
+    idx = order((rx, ry), (1, 2))
+    sx = rx[idx]
+    sy = ry[idx]
+    sw = w[idx]
+    n = rows(sx)
 
     urx = J(n, 1, .)
     ury = J(n, 1, .)
-    count = 1
-    urx[1] = rx[1]
-    sum_y = ry[1]
-    p = 1
-    for (i = 2; i <= n; i++) {
-        if (rx[i] == rx[i-1]) {
-            sum_y = sum_y + ry[i]
-            p = p + 1
-        }
-        else {
-            ury[count] = sum_y / p
+    uw  = J(n, 1, .)
+    count = 0
+    first = 1
+    for (i = 1; i <= n; i++) {
+        if (i == n || sx[min((i + 1, n))] - sx[first] > tol) {
             count = count + 1
-            urx[count] = rx[i]
-            sum_y = ry[i]
-            p = 1
+            urx[count] = sx[first]
+            uw[count]  = quadsum(sw[|first \ i|])
+            ury[count] = quadsum(sw[|first \ i|] :* sy[|first \ i|]) / uw[count]
+            first = i + 1
         }
     }
-    ury[count] = sum_y / p
 
-    urx = urx[1..count]
-    ury = ury[1..count]
+    urx = urx[|1 \ count|]
+    ury = ury[|1 \ count|]
+    uw  = uw[|1 \ count|]
 }
 
 // Endpoint Y estimation
-real scalar nns_endpoint_y(real colvector x, real colvector y, real colvector rp_x, real scalar low)
+real scalar nns_endpoint_y(real colvector x, real colvector y, real colvector rp_x,
+                           real scalar low, string scalar noise, real scalar tol)
 {
     real scalar boundary, reg_range, mid_range, y_boundary_val
     real colvector boundary_mask, mid_mask, y_boundary, x_mid, y_mid, boundary_y_val
@@ -566,12 +632,12 @@ real scalar nns_endpoint_y(real colvector x, real colvector y, real colvector rp
     mid_range = nns_mean((boundary \ reg_range))
 
     if (low) {
-        boundary_mask = (x :<= reg_range)
-        mid_mask = (x :<= mid_range)
+        boundary_mask = (x :<= reg_range + tol)
+        mid_mask = (x :<= mid_range + tol)
     }
     else {
-        boundary_mask = (x :>= reg_range)
-        mid_mask = (x :>= mid_range)
+        boundary_mask = (x :>= reg_range - tol)
+        mid_mask = (x :>= mid_range - tol)
     }
 
     y_boundary = select(y, boundary_mask)
@@ -587,12 +653,14 @@ real scalar nns_endpoint_y(real colvector x, real colvector y, real colvector rp
         return(y_boundary_val)
     }
 
+    // Too little data for the local fits: use the observations at the boundary
     boundary_y_val = select(y, x :== boundary)
-    return(nns_mean(uniqrows(boundary_y_val)))
+    return(nns_center(boundary_y_val, noise))
 }
 
 // Central point logic (returns central_x, central_y)
-real rowvector nns_central_point(real colvector rp_x, real colvector rp_y, real colvector x, real colvector y)
+real rowvector nns_central_point(real colvector rp_x, real colvector rp_y, real colvector x,
+                                 real colvector y, string scalar noise, real scalar tol)
 {
     real scalar n_points, r1, r2, central_x, central_y
     real colvector row_positions, mask, x_sub, y_sub
@@ -604,11 +672,11 @@ real rowvector nns_central_point(real colvector rp_x, real colvector rp_y, real 
     r2 = ceil(nns_median(row_positions))
 
     if (r1 != r2) {
-        mask = (x :>= rp_x[r1]) :& (x :<= rp_x[r2])
+        mask = (x :>= rp_x[r1] - tol) :& (x :<= rp_x[r2] + tol)
         x_sub = select(x, mask)
         y_sub = select(y, mask)
         central_x = nns_mean((rp_x[r1] \ rp_x[r2]))
-        central_y = nns_mean(y_sub)
+        central_y = nns_center(y_sub, noise)
         // No observations may lie between the two central regression points
         // when the regressor support is clustered or gapped; fall back to
         // the midpoint of the two regression points
@@ -629,14 +697,14 @@ real rowvector nns_central_point(real colvector rp_x, real colvector rp_y, real 
 void nns_reg_mata(string scalar depvar, string scalar indepvar, string scalar touse,
                   real scalar order, real scalar minobs, string scalar noise, string scalar partition,
                   string scalar b_name, string scalar knots_name, string scalar knotmat_name,
-                  string scalar fail_name)
+                  string scalar fail_name, string scalar depth_name, string scalar ngroups_name)
 {
-    real colvector x, y, quad_ids, unique_quads, counts, mask, x_sub, y_sub
-    real scalar N, depth, i, j, K, P, cx, cy, any_split, obs_req
-    real colvector rp_x, rp_y, unique_groups, rp_order
+    real colvector x, y, id, open, children, idx, xg, yg, side, u, groups
+    real scalar N, depth, depth_used, nextid, i, K, tolx, toly
+    real colvector rp_x, rp_y, rp_n, px, py, pn
     real scalar min_x, max_x, min_y, max_y
     real rowvector central
-    real colvector combined_x, combined_y, sorted_x, sorted_y
+    real colvector combined_x, combined_y, sorted_x, sorted_y, sorted_w
     real colvector knots, okpts
     string scalar knots_str
     real colvector rise, run, slope, beta
@@ -655,106 +723,72 @@ void nns_reg_mata(string scalar depvar, string scalar indepvar, string scalar to
         return
     }
 
-    // Order 1 uses one full-sample regression point.  Each higher order adds
-    // one generation of recursive partitions.
-    quad_ids = J(N, 1, 1)
-    obs_req = minobs // minimum group size to keep partitioning (default 8)
+    tolx = nns_roundoff(x)
+    toly = nns_roundoff(y)
 
-    // Partitioning Loop
+    // Recursive partition.  Order 1 is the full sample as one group; each
+    // higher order splits every group that holds more than minobs
+    // observations.  A split sends an observation to one of up to four new
+    // groups (two with xonly), and values equal to the center go to the lower
+    // side.  New groups take identifiers from a running counter, so no two
+    // groups can share one.  A group whose observations all fall on the same
+    // side of the center cannot be split and stays as it is.
+    id = J(N, 1, 1)
+    nextid = 1
+    open = 1
+    depth_used = 1
     for (depth = 2; depth <= order; depth++) {
-        unique_quads = uniqrows(quad_ids)
-
-        counts = J(rows(unique_quads), 1, 0)
-        for (i = 1; i <= rows(unique_quads); i++) {
-            counts[i] = sum(quad_ids :== unique_quads[i])
-        }
-
-        any_split = 0
-        for (i = 1; i <= rows(unique_quads); i++) {
-            if (counts[i] > obs_req) {
-                P = unique_quads[i]
-                mask = (quad_ids :== P)
-                x_sub = select(x, mask)
-
-                // Compute center
-                if (noise == "median") {
-                    cx = nns_median(x_sub)
-                    cy = nns_median(select(y, mask))
-                }
-                else {
-                    cx = nns_mean(x_sub)
-                    cy = nns_mean(select(y, mask))
-                }
-
-                // Split observations. The default follows the NNS quadrant
-                // construction; xonly keeps the earlier vertical-band variant.
-                for (j = 1; j <= N; j++) {
-                    if (mask[j]) {
-                        if (partition == "xonly") {
-                            if (x[j] > cx) {
-                                quad_ids[j] = 2 * P
-                            }
-                            else {
-                                quad_ids[j] = 2 * P - 1
-                            }
-                        }
-                        else {
-                            if (x[j] <= cx && y[j] <= cy) {
-                                quad_ids[j] = 4 * P - 3
-                            }
-                            else if (x[j] > cx && y[j] <= cy) {
-                                quad_ids[j] = 4 * P - 2
-                            }
-                            else if (x[j] <= cx && y[j] > cy) {
-                                quad_ids[j] = 4 * P - 1
-                            }
-                            else {
-                                quad_ids[j] = 4 * P
-                            }
-                        }
-                    }
-                }
-                any_split = 1
+        children = J(0, 1, .)
+        for (i = 1; i <= rows(open); i++) {
+            idx = selectindex(id :== open[i])
+            if (rows(idx) <= minobs) continue
+            xg = x[idx]
+            yg = y[idx]
+            side = 1 :+ (xg :> nns_center(xg, noise) + tolx)
+            if (partition == "xy") {
+                side = side + 2 :* (yg :> nns_center(yg, noise) + toly)
             }
+            u = uniqrows(side)
+            if (rows(u) < 2) continue
+            id[idx] = nextid :+ side
+            children = children \ (nextid :+ u)
+            nextid = nextid + 4
         }
-        if (!any_split) break
+        if (rows(children) == 0) break
+        depth_used = depth
+        open = children
     }
 
-    // Group by the final partition IDs to compute regression points
-    unique_groups = uniqrows(quad_ids)
-    K = rows(unique_groups)
+    // One regression point per final group: its center in x and y
+    groups = uniqrows(id)
+    K = rows(groups)
     rp_x = J(K, 1, .)
     rp_y = J(K, 1, .)
+    rp_n = J(K, 1, .)
     for (i = 1; i <= K; i++) {
-        mask = (quad_ids :== unique_groups[i])
-        x_sub = select(x, mask)
-        y_sub = select(y, mask)
-        if (noise == "median") {
-            rp_x[i] = nns_median(x_sub)
-            rp_y[i] = nns_median(y_sub)
-        }
-        else {
-            rp_x[i] = nns_mean(x_sub)
-            rp_y[i] = nns_mean(y_sub)
-        }
+        idx = selectindex(id :== groups[i])
+        rp_x[i] = nns_center(x[idx], noise)
+        rp_y[i] = nns_center(y[idx], noise)
+        rp_n[i] = rows(idx)
     }
+    st_local(depth_name, strofreal(depth_used))
+    st_local(ngroups_name, strofreal(K))
 
-    rp_order = order(rp_x, 1)
-    rp_x = rp_x[rp_order]
-    rp_y = rp_y[rp_order]
+    // Merge regression points that share an x value, weighting by group size
+    nns_consolidate(rp_x, rp_y, rp_n, tolx, px=., py=., pn=.)
 
-    // Calculate endpoints
+    // Boundary points at the smallest and largest x
     min_x = min(x)
     max_x = max(x)
-    min_y = nns_endpoint_y(x, y, rp_x, 1)
-    max_y = nns_endpoint_y(x, y, rp_x, 0)
+    min_y = nns_endpoint_y(x, y, px, 1, noise, tolx)
+    max_y = nns_endpoint_y(x, y, px, 0, noise, tolx)
 
-    // Calculate central point
-    central = nns_central_point(rp_x, rp_y, x, y)
+    // Central point between the two middle regression points
+    central = nns_central_point(px, py, x, y, noise, tolx)
 
-    // Combine all regression points
-    combined_x = (min_x \ max_x \ central[1] \ rp_x)
-    combined_y = (min_y \ max_y \ central[2] \ rp_y)
+    // Combine all points
+    combined_x = (min_x \ max_x \ central[1] \ px)
+    combined_y = (min_y \ max_y \ central[2] \ py)
 
     // Guard: drop any candidate regression point with a missing coordinate
     // so a degenerate partition cannot propagate missing values into e(b)
@@ -762,10 +796,9 @@ void nns_reg_mata(string scalar depvar, string scalar indepvar, string scalar to
     combined_x = select(combined_x, okpts)
     combined_y = select(combined_y, okpts)
 
-    // Consolidate duplicate X values
-    sorted_x = J(0, 1, .)
-    sorted_y = J(0, 1, .)
-    nns_consolidate(combined_x, combined_y, sorted_x, sorted_y)
+    // A boundary or central point can fall on a regression point; average them
+    nns_consolidate(combined_x, combined_y, J(rows(combined_x), 1, 1), tolx,
+                    sorted_x=., sorted_y=., sorted_w=.)
 
     // If consolidation collapses to a single fit point, the segment
     // construction below has no run to work with; report cleanly.
@@ -773,6 +806,8 @@ void nns_reg_mata(string scalar depvar, string scalar indepvar, string scalar to
         st_local(fail_name, "the partition produced fewer than two distinct fit points; the regressor may be nearly constant")
         return
     }
+    sorted_x[1] = min_x
+    sorted_x[rows(sorted_x)] = max_x
 
     // The interior knots are sorted_x[2..M+1] where M = rows(sorted_x) - 2
     M = rows(sorted_x) - 2
@@ -845,13 +880,12 @@ void nns_calc_fitted(string scalar sp_vars, string scalar b_name, string scalar 
 // coefficients (first-segment slope plus the changes at earlier knots); its
 // standard error is a' V a for the cumulative selector a, the matrix analogue
 // of the lincom the article performs by hand.
-void nns_build_segments(string scalar touse, string scalar xvar, string scalar knotloc, string scalar outname)
+void nns_build_segments(string scalar touse, string scalar xvar, string scalar outname)
 {
     real colvector x, knots
     real matrix b, V, out
     real scalar M, s, i, xmin, xmax, lo, hi
     real rowvector a
-    string scalar kl
 
     x = st_data(., xvar, touse)
     xmin = min(x)
@@ -859,10 +893,9 @@ void nns_build_segments(string scalar touse, string scalar xvar, string scalar k
     b = st_matrix("e(b)")   // 1 x (M+2): [indepvar, knot1..knotM, _cons]
     V = st_matrix("e(V)")   // (M+2) x (M+2)
 
-    kl = st_local(knotloc)
-    if (strtrim(kl) == "") knots = J(0, 1, .)
-    else knots = strtoreal(tokens(kl))'
-    M = rows(knots)
+    M = cols(b) - 2
+    if (M > 0) knots = st_matrix("e(knotmat)")
+    else knots = J(0, 1, .)
 
     out = J(M + 1, 5, .)
     for (s = 1; s <= M + 1; s++) {

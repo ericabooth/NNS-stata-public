@@ -1,4 +1,4 @@
-*! version 1.1.0  05jul2026
+*! version 1.1.1  22dec2026
 *! Generates the Stata Journal log excerpts (.log.tex) included in the
 *! manuscript's stlog environments, using the sjlog command from the sjlatex
 *! package.
@@ -50,7 +50,7 @@ sjlog close, replace
 sjlog using nnsreg_ex_plateau, replace
 estimates restore edu_ols
 lincom spend_pupil + knot1 + knot2 + knot3 + knot4 + knot5 + knot6 ///
-    + knot7 + knot8 + knot9
+    + knot7 + knot8 + knot9 + knot10 + knot11 + knot12 + knot13
 sjlog close, replace
 
 // --- Excerpt 3: water example, slope contrast across the threshold
@@ -59,7 +59,7 @@ use texas_water, clear
 quietly nnsreg water_loss pipe_age, order(3) method(ols) noplot
 lincom pipe_age
 lincom pipe_age + knot1 + knot2 + knot3 + knot4 + knot5 + knot6 ///
-    + knot7 + knot8 + knot9
+    + knot7 + knot8 + knot9 + knot10 + knot11 + knot12 + knot13
 sjlog close, replace
 
 // --- Excerpt 4: the slopes option reports every segment at once

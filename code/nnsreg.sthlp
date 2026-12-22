@@ -146,10 +146,10 @@ its colors from the current graph scheme.  The option must be typed in full.
 {marker examples}{...}
 {title:Examples}
 
-{pstd}The examples use the simulated datasets distributed with the package
-(created by {cmd:simulated_data.do} with fixed seeds).  {cmd:net get nnsreg}
-copies {cmd:texas_education.dta}, {cmd:texas_water.dta}, and
-{cmd:clustered_peak_dip.dta} into the current folder.{p_end}
+{pstd}The examples use three simulated datasets that come with the package.
+This command copies {cmd:texas_education.dta}, {cmd:texas_water.dta}, and
+{cmd:clustered_peak_dip.dta} into the current folder:{p_end}
+{phang2}{stata `"net get nnsreg, from("https://raw.githubusercontent.com/ericabooth/NNS-stata-public/main/")"' : . net get nnsreg, from("https://raw.githubusercontent.com/ericabooth/NNS-stata-public/main/")}{p_end}
 
 {pstd}Education example: fit NNS connect and NNS OLS, then compare{p_end}
 {phang2}{stata "use texas_education, clear" : . use texas_education, clear}{p_end}

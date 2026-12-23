@@ -395,17 +395,14 @@ document.addEventListener('DOMContentLoaded', function () {
 <h2>Worked Example: Education</h2>
 <div class="mb-4"> <div class="accordion" id="accordionExample"> <div class="accordion-item"> <h2 class="accordion-header"> <button class="accordion-button collapsed text-primary" type="button" data-bs-toggle="collapse" data-bs-target="#collapse" aria-expanded="false" aria-controls="collapse"> <small>Click to view code</small> </button></h2> <div id="collapse" class="accordion-collapse collapse" data-bs-parent="#accordionExample"><div class="accordion-body">
 <pre id="stlog-1" class="stlog"><samp><span class="stinp">. cd "`root'"</span>
-<span class="stres">/Users/ericbooth/Library/CloudStorage/GoogleDrive-eric.booth@texas2036.org/My D</span>
-<span class="stres">&gt; rive/NNS-stata-public</span>
+<span class="stres">~/NNS-stata-public</span>
 
 <span class="stinp">. adopath + "code"</span>
   [1]  (BASE)      "<span class="stres">/Applications/StataNow/ado/base/</span>"
-  [2]  (SITE)      "<span class="stres">/Users/ericbooth/Library/CloudStorage/GoogleDrive-eric.boot</span>
-<span class="stres">&gt; h@texas2036.org/Shared drives/Data and Research Team//_codeshare/</span>"
+  [2]  (SITE)      "<span class="stres">~/ado/site/</span>"
   [3]              "<span class="stres">.</span>"
-  [4]  (PERSONAL)  "<span class="stres">/Users/ericbooth/Documents/Stata/ado/personal/</span>"
-  [5]  (PLUS)      "<span class="stres">/Users/ericbooth/Library/Application Support/Stata/ado/plus</span>
-<span class="stres">&gt; /</span>"
+  [4]  (PERSONAL)  "<span class="stres">~/Documents/Stata/ado/personal/</span>"
+  [5]  (PLUS)      "<span class="stres">~/Library/Application Support/Stata/ado/plus/</span>"
   [6]  (OLDPLACE)  "<span class="stres">~/ado/</span>"
   [7]              "<span class="stres">code</span>"
 
@@ -1030,6 +1027,6 @@ cluster_sc~e |<span class="stres">  1.1207143</span>  <span class="stres">  .848
 <p>The statashiny companion below illustrates how increasing partition order can make a line-segment fit follow the local curve more closely while also increasing sensitivity to noise. It is a teaching visualization, not a separate Stata estimation result.</p>
 <div style="max-width:100%;overflow:hidden"><iframe src="nnsreg_interactive.html" style="width:100%;height:760px;border:1px solid #d8dee8;border-radius:8px;"></iframe></div>
 <h2>Install</h2>
-<pre><code>net install nnsreg, from("https://raw.githubusercontent.com/ericbooth/NNS-stata-public/main/github") replace</code></pre>
+<pre><code>net install nnsreg, from("https://raw.githubusercontent.com/ericabooth/NNS-stata-public/main/github") replace</code></pre>
 </body>
 </html>

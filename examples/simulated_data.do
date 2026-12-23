@@ -1,9 +1,9 @@
-*! version 1.3.0  05jul2026
-*! Simulated data generator for the nnsreg Stata Journal manuscript.
-*! Defines nns_simdata, a reusable data-generating program, and writes the
-*! three canonical example datasets to examples/.  The Monte Carlo study in
-*! examples/test_nnsreg.do calls nns_simdata with fresh seeds, so the single
-*! canonical datasets and the replication draws come from identical code.
+*! version 1.3.1  23dec2026
+*! Simulated example data for nnsreg.
+*! Defines nns_simdata, a program that draws a sample from one of three
+*! designs, and writes the three example datasets to examples/.  The
+*! simulation studies in test_nnsreg.do and robustness.do call the same
+*! program with other seeds.
 clear all
 
 capture program drop nns_simdata
@@ -39,8 +39,7 @@ program define nns_simdata
     else if "`design'" == "water" {
         // Threshold behavior: loss rate is flat below a pipe age of 35 years,
         // then rises with a linear plus quadratic term.  Noise sd = 2.5.
-        // The kink at age 35 is the "true change point" referenced in the
-        // manuscript's knot-location figure.
+        // The curve bends at age 35.
         set obs 300
         gen system_id = _n
         gen pipe_age = 80 * runiform()
@@ -58,9 +57,7 @@ program define nns_simdata
     else {
         // Clustered support with sharp local features: observations are
         // concentrated in three regions (centers 22, 36, 58) holding a local
-        // peak, a sharp dip, and a partial recovery.  This design mirrors the
-        // cluster benchmarks in Vinod and Viole (2018), where partition-based
-        // fits are expected to have an advantage over a global bandwidth.
+        // peak, a sharp dip, and a partial recovery.
         set obs 260
         gen unit_id = _n
         gen mix = runiform()
@@ -80,7 +77,7 @@ program define nns_simdata
     }
 end
 
-// Canonical example datasets used in the manuscript (fixed seeds).
+// The three example datasets (fixed seeds)
 nns_simdata, design(education) seed(2036)
 save "examples/texas_education.dta", replace
 
@@ -90,4 +87,4 @@ save "examples/texas_water.dta", replace
 nns_simdata, design(clustered) seed(2038)
 save "examples/clustered_peak_dip.dta", replace
 
-di "Data simulation complete. Files saved in examples/ subfolder."
+di "The three example datasets are in examples/."

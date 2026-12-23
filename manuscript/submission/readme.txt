@@ -12,7 +12,8 @@ CONTENTS
 Manuscript and Stata Journal LaTeX files
   nnsreg.tex             manuscript source (single self-contained file)
   nnsreg.bib             bibliography
-  nnsreg.pdf             compiled manuscript
+  nnsreg.pdf             compiled manuscript (not in the repository;
+                         see BUILD THE PDF)
   statapress.cls, sj.sty, stata.sty, pagedims.sty, sj.bst
                          Stata Journal document class and style files
 
@@ -47,9 +48,6 @@ Figures included by the manuscript (PDF, grayscale)
   fig_water_fits.pdf, fig_water_knots.pdf, fig_water_sensitivity.pdf,
   fig_cluster_fits.pdf, fig_cluster_sensitivity.pdf, fig_mc_rmse.pdf,
   fig_moto_fits.pdf, fig_moto_knots.pdf
-
-Editorial correspondence
-  cover_letter.txt       letter to the editors
 
 
 BUILD THE PDF

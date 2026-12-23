@@ -1,6 +1,9 @@
-*! version 1.2.0  22dec2026  Eric A. Booth, Sr Researcher, Texas 2036
+*! version 1.3.0  23dec2026  Eric A. Booth, Sr Researcher, Texas 2036
 *! nnsreg_p: Post-estimation predict program for nnsreg
 *! Support: eric.a.booth@gmail.com
+*! 1.3.0: new option stdp, the standard error of the fitted value, taking the
+*!        knots as given; the residuals option can be abbreviated, as after
+*!        regress.
 *! 1.2.0: compare the regressor with e(xmin) and e(xmax) at full precision,
 *!        so observations at the ends of the estimation sample are no longer
 *!        reported as out of range; build the basis from e(knotmat).
@@ -16,19 +19,25 @@ program define nnsreg_p
         error 301
     }
     
-    syntax newvarname [if] [in] [, xb residuals]
+    syntax newvarname [if] [in] [, XB Residuals STDP]
     
     // Default is xb (fitted values)
-    if "`xb'" == "" & "`residuals'" == "" {
-        local xb "xb"
-    }
-    if "`xb'" != "" & "`residuals'" != "" {
-        di as error "options xb and residuals are mutually exclusive"
+    local nstat : word count `xb' `residuals' `stdp'
+    if `nstat' == 0 local xb "xb"
+    if `nstat' > 1 {
+        di as error "only one of xb, residuals, and stdp may be specified"
         exit 198
+    }
+    if "`stdp'" != "" {
+        capture confirm matrix e(V)
+        if _rc {
+            di as error "stdp is not available: this fit reports no standard errors"
+            exit 321
+        }
     }
 
     // Retrieve model info from e()
-    local knots "`e(knots)'"
+    local knots "`e(knotlist)'"
     local indepvar "`e(indepvar)'"
     local depvar "`e(depvar)'"
     
@@ -68,13 +77,17 @@ program define nnsreg_p
         scalar `xhi' = e(xmax)
         quietly count if `touse' & (`indepvar' < scalar(`xlo') | `indepvar' > scalar(`xhi'))
         if r(N) > 0 {
-            di as text "note: `r(N)' observation(s) scored outside the " ///
-                "estimation-sample range of `indepvar'; the terminal " ///
-                "segments extrapolate linearly."
+            di as text "{p 0 6 2}note: `r(N)' observation(s) scored outside the estimation-sample range of `indepvar'; the terminal segments extrapolate linearly.{p_end}"
         }
     }
 
-    if "`xb'" != "" {
+    if "`stdp'" != "" {
+        // Standard error of the fitted value
+        gen `typlist' `varlist' = .
+        mata: nns_stdp("`sp_vars'", "`touse'", "`varlist'")
+        label variable `varlist' "S.E. of the NNS fitted values for `depvar'"
+    }
+    else if "`xb'" != "" {
         // Fitted values
         matrix score `typlist' `varlist' = `b' if `touse'
         label variable `varlist' "NNS fitted values for `depvar'"
@@ -86,4 +99,20 @@ program define nnsreg_p
         gen `typlist' `varlist' = `depvar' - `yhat' if `touse'
         label variable `varlist' "NNS residuals for `depvar'"
     }
+end
+
+version 16.0
+mata:
+// Standard error of each fitted value, from the current e(V)
+void nns_stdp(string scalar xvars, string scalar touse, string scalar outvar)
+{
+    real matrix X
+    real colvector v
+
+    X = st_data(., tokens(xvars), touse)
+    if (rows(X) == 0) return
+    X = X, J(rows(X), 1, 1)
+    v = rowsum((X * st_matrix("e(V)")) :* X)
+    st_store(., outvar, touse, sqrt(v :* (v :> 0)))
+}
 end

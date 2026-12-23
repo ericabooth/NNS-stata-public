@@ -1,60 +1,67 @@
 # r_fidelity.R
-# Fidelity check: compare the Stata nnsreg adaptation with the reference R
-# implementation (NNS.reg from the NNS package) on the motorcycle data.
+# Compares nnsreg with the function NNS.reg() of the R package NNS (Viole),
+# version 14.3.1, on the motorcycle data.
 #
-# nnsreg is a deliberate univariate subset of NNS.reg (see manuscript section
-# 2.3): fixed user-chosen order, mean/median partition centers, and its own
-# endpoint and central-point handling.  The two are therefore expected to
-# agree in shape, not term for term.  This script quantifies that agreement.
+# Input:  examples/moto_for_r.csv, written by motorcycle_example.do, with the
+#         columns time, accel, connect_fit, and ols_fit.  The last two are the
+#         fitted values of nnsreg at its default order, 4, with
+#         method(connect) and method(ols).
+# Output: examples/output/r_fidelity.csv
 #
-# Input : moto_for_r.csv with columns time, accel, connect_fit, ols_fit,
-#         where connect_fit and ols_fit are the Stata nnsreg fitted values
-#         at order 3 (method(connect) and method(ols)).  Produce it with:
-#           webuse motorcycle, clear
-#           nnsreg accel time, order(3) method(connect) noplot
-#           predict double connect_fit
-#           nnsreg accel time, order(3) method(ols) noplot
-#           predict double ols_fit
-#           export delimited time accel connect_fit ols_fit using moto_for_r.csv, replace
-# Output: prints a small table and writes moto_rfidelity.csv.
+# With one regressor, NNS.reg() splits the data on the regressor alone, as
+# nnsreg does by default.  When it is given the same order and
+# noise.reduction = "mean", its regression points are the group means that
+# nnsreg uses, and the two fits differ only near the ends, where the programs
+# follow different rules.  With its own defaults, NNS.reg() takes the order from
+# the dependence between the variables and uses another center.
 #
-# Reference implementation: NNS package (Viole), version 14.3.1.
+# Run it from the top folder of the repository: Rscript examples/r_fidelity.R
 
 suppressMessages(library(NNS))
 
 args <- commandArgs(trailingOnly = TRUE)
-csv <- if (length(args) >= 1) args[1] else "moto_for_r.csv"
+csv <- if (length(args) >= 1) args[1] else "examples/moto_for_r.csv"
+out <- if (length(args) >= 2) args[2] else "examples/output/r_fidelity.csv"
 d <- read.csv(csv)
 
-# Stata nnsreg connect at order 3 places 15 interior knots on these data.
-stata_connect_knots <- 15
-
-get_r_fit <- function(ord) {
-    f <- NNS.reg(d$time, d$accel, order = ord, plot = FALSE)
-    fx <- f$Fitted.xy
-    ag <- aggregate(y.hat ~ x, data = fx, FUN = mean)  # collapse x-ties
-    yhat <- ag$y.hat[match(d$time, ag$x)]
-    list(yhat = yhat,
-         interior = nrow(f$regression.points) - 2,
-         r2 = f$R2)
+# Group means at order 4: split every group of more than 8 observations at its
+# mean, three times.
+groups <- rep(1, nrow(d))
+for (level in 2:4) {
+    size <- ave(d$time, groups, FUN = length)
+    center <- ave(d$time, groups, FUN = mean)
+    groups <- ifelse(size > 8, 2 * groups + (d$time > center), 2 * groups)
 }
+means <- aggregate(cbind(time, accel) ~ groups, data = d, FUN = mean)
+means <- means[order(means$time), ]
 
-rows <- list()
-for (o in 3:6) {
-    g <- get_r_fit(o)
-    rows[[length(rows) + 1]] <- data.frame(
-        r_order        = o,
-        r_interior_knots = g$interior,
-        r_R2           = round(g$r2, 3),
-        cor_connect    = round(cor(g$yhat, d$connect_fit, use = "complete.obs"), 4),
-        cor_ols        = round(cor(g$yhat, d$ols_fit, use = "complete.obs"), 4)
+fit_r <- function(...) {
+    f <- NNS.reg(d$time, d$accel, plot = FALSE, ...)
+    points <- as.data.frame(f$regression.points)
+    yhat <- approx(points$x, points$y, xout = d$time, ties = mean)$y
+    list(points = points, yhat = yhat)
+}
+describe <- function(label, f) {
+    data.frame(
+        r_call = label,
+        r_segments = nrow(f$points) - 1,
+        rms_diff_connect = round(sqrt(mean((f$yhat - d$connect_fit)^2)), 2),
+        cor_connect = round(cor(f$yhat, d$connect_fit), 4),
+        cor_ols = round(cor(f$yhat, d$ols_fit), 4)
     )
 }
-out <- do.call(rbind, rows)
 
-cat(sprintf("Stata nnsreg connect, order(3): %d interior knots\n\n", stata_connect_knots))
-cat("R NNS.reg fitted values vs Stata nnsreg fitted values (correlation):\n")
-print(out, row.names = FALSE)
+same <- fit_r(order = 4, noise.reduction = "mean")
+inner <- same$points[-c(1, nrow(same$points)), ]
+stopifnot(nrow(inner) == nrow(means))
+gap <- max(abs(inner$x - means$time), abs(inner$y - means$accel))
+cat(sprintf("Largest difference between the inner points of NNS.reg() and the group means: %.1e\n\n", gap))
+stopifnot(gap < 1e-6)
 
-write.csv(out, "moto_rfidelity.csv", row.names = FALSE)
-cat("\nWrote moto_rfidelity.csv\n")
+result <- rbind(
+    describe('order = 4, noise.reduction = "mean"', same),
+    describe("order = 4", fit_r(order = 4)),
+    describe("defaults", fit_r())
+)
+print(result, row.names = FALSE)
+write.csv(result, out, row.names = FALSE)

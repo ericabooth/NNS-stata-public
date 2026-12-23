@@ -1,0 +1,45 @@
+. use texas_education, clear
+(Texas School District Operational Funding and Achievement (Simulated))
+{\smallskip}
+. nnsreg staar_pass spend_pupil, slopes noplot
+{\smallskip}
+Nonlinear Nonparametric Statistics (NNS) Regression
+Dependent variable:   staar_pass
+Independent variable: spend_pupil
+Method:               connect
+Noise reduction:      mean
+Partition:            xonly
+Order:                4
+Number of obs:        250
+R-squared:            0.9476
+Root MSE:             4.17891
+{\smallskip}
+\HLI{13}{\TOPT}\HLI{64}
+  staar_pass {\VBAR} Coefficient  Std. err.      t    P>|t|     [95\% conf. interval]
+\HLI{13}{\PLUS}\HLI{64}
+ spend_pupil {\VBAR}   4.837486   2.481971     1.95   0.052    -.0517426    9.726715
+       knot1 {\VBAR}  -3.804021   2.538505    -1.50   0.135    -8.804617    1.196574
+       knot2 {\VBAR}     3.4856   .9207921     3.79   0.000     1.671734    5.299466
+       knot3 {\VBAR}   3.275566   .9564629     3.42   0.001     1.391432      5.1597
+       knot4 {\VBAR}   -1.35179   .9563186    -1.41   0.159     -3.23564    .5320595
+       knot5 {\VBAR}  -4.130758   .9453097    -4.37   0.000    -5.992922   -2.268595
+       knot6 {\VBAR}  -1.930853   .8960941    -2.15   0.032    -3.696067   -.1656396
+       knot7 {\VBAR}   .4104305   .9331881     0.44   0.660    -1.427854    2.248715
+       knot8 {\VBAR}   .1548233   2.285796     0.07   0.946     -4.34796    4.657607
+       _cons {\VBAR}   13.17696   14.32526     0.92   0.359    -15.04233    41.39626
+\HLI{13}{\BOTT}\HLI{64}
+{\smallskip}
+Slope of each segment, taking the knots as given
+\HLI{78}
+Segment Range of spend_pupil       n      Slope  Std. err.    [95\% conf. int.]
+\HLI{78}
+    1      5.011 to    5.763      14   4.837486   2.481971  -.051743   9.72672
+    2      5.763 to     7.71      33   1.033465    .532755  -.016008   2.08294
+    3       7.71 to    9.546      31   4.519065   .5446571   3.44615   5.59198
+    4      9.546 to    11.38      34   7.794631   .5542811   6.70275   8.88651
+    5      11.38 to    13.24      34    6.44284   .5574648   5.34469   7.54099
+    6      13.24 to    15.29      27   2.312082   .5298717   1.26829   3.35588
+    7      15.29 to     17.4      27   .3812288   .4950722  -.594013   1.35647
+    8       17.4 to    19.11      35   .7916593   .5939707  -.378402   1.96172
+    9      19.11 to    19.98      15   .9464825   2.207274  -3.40162   5.29459
+\HLI{78}

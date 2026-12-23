@@ -1,1 +1,4 @@
 .DS_Store
+
+# logs that Stata writes in batch mode
+*.log

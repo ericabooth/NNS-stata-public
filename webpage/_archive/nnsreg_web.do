@@ -3,7 +3,7 @@ clear all
 set more off
 set scheme s1color
 
-local root "/Users/ericbooth/Library/CloudStorage/GoogleDrive-eric.booth@texas2036.org/My Drive/NNS-stata-public"
+local root "`c(pwd)'"
 cd "`root'"
 adopath + "code"
 
@@ -89,6 +89,6 @@ webdoc put <p>The statashiny companion below illustrates how increasing partitio
 webdoc put <div style="max-width:100%;overflow:hidden"><iframe src="nnsreg_interactive.html" style="width:100%;height:760px;border:1px solid #d8dee8;border-radius:8px;"></iframe></div>
 
 webdoc put <h2>Install</h2>
-webdoc put <pre><code>net install nnsreg, from("https://raw.githubusercontent.com/ericbooth/NNS-stata-public/main/github") replace</code></pre>
+webdoc put <pre><code>net install nnsreg, from("https://raw.githubusercontent.com/ericabooth/NNS-stata-public/main/github") replace</code></pre>
 
 webdoc close

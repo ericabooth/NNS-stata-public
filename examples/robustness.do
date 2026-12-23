@@ -1,181 +1,188 @@
-*! version 1.0.0  18jul2026
-*! Two robustness checks for the nnsreg Stata Journal article, kept separate
-*! from the main replication script so that its outputs are unchanged:
+*! version 3.0.0  23dec2026
+*! How often do the 95% intervals of nnsreg contain the slope they describe?
 *!
-*!   1. Empirical coverage of the nominal-95% conditional interval for the
-*!      terminal-segment slope, across 100 replications per simulated design,
-*!      for method(ols) and method(connect).  The target is the true secant
-*!      slope of the generating curve over the fitted terminal segment.  Poor
-*!      coverage bounds the inferential use of these intervals and supports the
-*!      "descriptive, not tests" reading.
+*!   1. Independent errors with the same variance: every segment, orders 3
+*!      and 4, 1,000 samples from each of the three designs
+*!   2. Errors that are correlated within clusters: vce(cluster) and
+*!      vce(hc3 clustvar) with 30 and 300 clusters, 1,000 samples each
+*!   3. A noisier version of the clustered design: distance from the true
+*!      curve for nnsreg, npregress, and a spline with percentile knots
 *!
-*!   2. An alternative clustered design (noise SD raised from 1.2 to 2.0) to
-*!      test whether the NNS OLS between-replication variance advantage
-*!      persists, and a percentile-knot linear spline (mkspline) arm to show
-*!      the adaptive-knot advantage on data with known truth.
+*! Every sample has new values of the regressor and the outcome, and the knots
+*! are chosen again.  With partition(xonly) the knots do not depend on the
+*! outcome, so the slope that an interval describes is the one nnsreg returns
+*! when the outcome is replaced by its expected value.
 *!
-*! Writes manuscript/table_coverage.csv and manuscript/table_altclust.csv.
+*! Run it from the top folder of the repository.  Tables go to
+*! examples/output/.
 clear all
 set more off
 // Use the copy of the command in this repository, ahead of any installed copy.
 // The absolute path keeps working if a later line changes the folder.
 adopath ++ "`c(pwd)'/code"
+capture mkdir "examples/output"
+local out "examples/output"
 
-// Defines nns_simdata (also rewrites the canonical datasets; harmless here).
+// Writes the three example datasets and defines nns_simdata.
 do "examples/simulated_data.do"
 
-// True generating curve evaluated at an arbitrary x, by design.
-capture program drop nns_true_at
-program define nns_true_at, rclass
-    syntax, DESign(string) X(real)
-    if "`design'" == "education" {
-        return scalar y = 40 + 45 / (1 + exp(-0.8 * (`x' - 11)))
-    }
-    else if "`design'" == "water" {
-        if `x' <= 35 return scalar y = 8
-        else return scalar y = 8 + 0.4 * (`x' - 35) + 0.01 * (`x' - 35)^2
-    }
-    else {
-        return scalar y = 18 + 0.18 * `x' ///
-            + 10 * exp(-((`x' - 24)^2) / 35) ///
-            - 16 * exp(-((`x' - 35)^2) / 18) ///
-            + 8 * exp(-((`x' - 58)^2) / 50)
-    }
-end
-
 // ---------------------------------------------------------------------------
-// 1. Coverage of the conditional terminal-segment interval
+// 1. Every segment, independent errors
 // ---------------------------------------------------------------------------
-di _n "=== Coverage check: 100 replications per design ==="
+di _n "=== Section 1: independent errors, 1,000 samples per design ==="
 tempname cov
-postfile `cov' str12 design str8 method byte covered ///
-    using "examples/coverage_raw.dta", replace
-
-forvalues r = 1/100 {
-    local dnum = 0
+postfile `cov' str12 design byte order str8 method int sample ///
+    byte(segment covered) using "`out'/coverage.dta", replace
+forvalues r = 1/1000 {
+    local i 0
     foreach d in education water clustered {
-        local ++dnum
-        if "`d'" == "education" {
-            local y staar_pass
-            local x spend_pupil
-        }
-        else if "`d'" == "water" {
-            local y water_loss
-            local x pipe_age
-        }
-        else {
-            local y outcome_index
-            local x cluster_score
-        }
-        nns_simdata, design(`d') seed(`=20000 + 3*(`r'-1) + `dnum'')
-        foreach m in ols connect {
-            capture {
-                quietly nnsreg `y' `x', order(3) method(`m') noplot
+        local ++i
+        if "`d'" == "education" local v staar_pass spend_pupil true_staar
+        if "`d'" == "water"     local v water_loss pipe_age true_loss
+        if "`d'" == "clustered" local v outcome_index cluster_score true_index
+        tokenize `v'
+        quietly nns_simdata, design(`d') seed(`=20000 + 3*(`r' - 1) + `i'')
+        foreach o in 3 4 {
+            foreach m in connect ols {
+                quietly nnsreg `3' `2', order(`o') method(`m') noplot
+                matrix T = e(segments)
+                quietly nnsreg `1' `2', order(`o') method(`m') noplot
                 matrix S = e(segments)
-                local ns = rowsof(S)
-                local xlo = S[`ns', 1]
-                local xhi = S[`ns', 2]
-                local slope = S[`ns', 3]
-                local se = S[`ns', 4]
-                local tc = invttail(e(df_r), 0.025)
-                local lo = `slope' - `tc' * `se'
-                local hi = `slope' + `tc' * `se'
-                nns_true_at, design(`d') x(`xlo')
-                local ylo = r(y)
-                nns_true_at, design(`d') x(`xhi')
-                local yhi = r(y)
-                local truesec = (`yhi' - `ylo') / (`xhi' - `xlo')
-                local cvd = (`lo' <= `truesec') & (`truesec' <= `hi')
-                post `cov' ("`d'") ("`m'") (`cvd')
+                local tcrit = invttail(e(df_r), .025)
+                forvalues s = 1/`=rowsof(S)' {
+                    post `cov' ("`d'") (`o') ("`m'") (`r') (`s') ///
+                        (abs(S[`s', 3] - T[`s', 3]) <= `tcrit' * S[`s', 4])
+                }
             }
         }
     }
-    if mod(`r', 25) == 0 di as text "  coverage replication `r' of 100"
+    if mod(`r', 250) == 0 di as text "  sample `r' of 1,000"
 }
 postclose `cov'
 
-use "examples/coverage_raw.dta", clear
-collapse (mean) coverage = covered (count) n = covered, by(design method)
-gen dnum = cond(design == "education", 1, cond(design == "water", 2, 3))
-sort dnum method
-format coverage %5.3f
-list design method coverage n, sepby(design) noobs
-export delimited design method coverage n ///
-    using "manuscript/table_coverage.csv", replace
+// Share of samples whose interval contains the slope, by segment.  A segment
+// number can be missing in a sample that has fewer segments.
+use "`out'/coverage.dta", clear
+collapse (mean) share = covered (count) samples = covered, ///
+    by(design order method segment)
+generate mc_se = sqrt(share * (1 - share) / samples)
+format share mc_se %5.3f
+export delimited using "`out'/coverage.csv", replace
+drop samples mc_se
+quietly reshape wide share, i(design order method) j(segment)
+list, sepby(design) noobs
 
 // ---------------------------------------------------------------------------
-// 2. Alternative clustered design (higher noise) + percentile-knot arm
+// 2. Errors correlated within clusters of 8 observations
+//    Half of the variation in the regressor and .3 of the error variance lie
+//    between clusters.
 // ---------------------------------------------------------------------------
-di _n "=== Alternative clustered design: noise SD 2.0, 100 replications ==="
-tempname alt
-postfile `alt' str28 model double rmse_true int rep ///
-    using "examples/altclust_raw.dta", replace
-
-capture program drop nns_rmse_true
-program define nns_rmse_true, rclass
-    syntax, Fitvar(name) Truevar(name)
-    tempvar e2
-    quietly gen double `e2' = (`truevar' - `fitvar')^2
-    quietly summarize `e2', meanonly
-    return scalar rmse = sqrt(r(mean))
-end
-
-forvalues r = 1/100 {
-    clear
-    set seed `=30000 + `r''
-    set obs 260
-    gen mix = runiform()
-    gen cluster_score = cond(mix < .45, rnormal(22, 3), ///
-        cond(mix < .75, rnormal(36, 2.2), rnormal(58, 4)))
-    replace cluster_score = max(5, min(70, cluster_score))
-    gen true_index = 18 + .18 * cluster_score ///
-        + 10 * exp(-((cluster_score - 24)^2) / 35) ///
-        - 16 * exp(-((cluster_score - 35)^2) / 18) ///
-        + 8 * exp(-((cluster_score - 58)^2) / 50)
-    gen outcome_index = true_index + rnormal(0, 2.0)
-    drop mix
-
-    quietly npregress kernel outcome_index cluster_score
-    quietly predict double f_k, mean
-    nns_rmse_true, fitvar(f_k) truevar(true_index)
-    post `alt' ("npregress kernel") (r(rmse)) (`r')
-    drop f_k
-
-    quietly npregress series outcome_index cluster_score
-    quietly predict double f_s, mean
-    nns_rmse_true, fitvar(f_s) truevar(true_index)
-    post `alt' ("npregress series") (r(rmse)) (`r')
-    drop f_s
-
-    quietly nnsreg outcome_index cluster_score, order(3) method(ols) noplot
-    quietly predict double f_o
-    nns_rmse_true, fitvar(f_o) truevar(true_index)
-    post `alt' ("NNS OLS, order(3)") (r(rmse)) (`r')
-    drop f_o
-
-    // Percentile-knot linear spline (rank-placed knots), 6 pieces.
-    capture {
-        mkspline sp 6 = cluster_score, pctile
-        quietly regress outcome_index sp*
-        quietly predict double f_m, xb
-        nns_rmse_true, fitvar(f_m) truevar(true_index)
-        post `alt' ("Percentile-knot spline") (r(rmse)) (`r')
-        drop f_m sp*
+di _n "=== Section 2: clusters of 8 observations ==="
+set seed 40404
+tempname clu
+postfile `clu' int clusters str8 method str8 vce int sample ///
+    byte(segment covered) using "`out'/coverage_clusters.dta", replace
+foreach g in 30 300 {
+    forvalues r = 1/1000 {
+        quietly {
+            clear
+            set obs `g'
+            generate id = _n
+            generate double zc = rnormal()
+            generate double ec = rnormal()
+            expand 8
+            generate double x = 5 + 15 * normal(sqrt(.5) * zc + sqrt(.5) * rnormal())
+            generate double ey = 40 + 45 / (1 + exp(-.8 * (x - 11)))
+            generate double y = ey + 4 * (sqrt(.3) * ec + sqrt(.7) * rnormal())
+            foreach m in connect ols {
+                nnsreg ey x, method(`m') noplot
+                matrix T = e(segments)
+                foreach v in cluster hc3 {
+                    nnsreg y x, method(`m') vce(`v' id) noplot
+                    matrix S = e(segments)
+                    local tcrit = invttail(e(df_r), .025)
+                    forvalues s = 1/`=rowsof(S)' {
+                        post `clu' (`g') ("`m'") ("`v'") (`r') (`s') ///
+                            (abs(S[`s', 3] - T[`s', 3]) <= `tcrit' * S[`s', 4])
+                    }
+                }
+            }
+        }
     }
-    if mod(`r', 25) == 0 di as text "  alt-clustered replication `r' of 100"
+    di as text "  `g' clusters: done"
+}
+postclose `clu'
+use "`out'/coverage_clusters.dta", clear
+collapse (mean) share = covered (count) samples = covered, ///
+    by(clusters method vce segment)
+generate mc_se = sqrt(share * (1 - share) / samples)
+format share mc_se %5.3f
+export delimited using "`out'/coverage_clusters.csv", replace
+drop samples mc_se
+quietly reshape wide share, i(clusters method vce) j(segment)
+list, sepby(clusters) noobs
+
+// ---------------------------------------------------------------------------
+// 3. The clustered design with a larger error (SD 2.0 instead of 1.2)
+// ---------------------------------------------------------------------------
+di _n "=== Section 3: clustered design, error SD 2.0, 100 samples ==="
+tempname alt
+postfile `alt' byte morder str36 method int sample double rmse ///
+    using "`out'/clustered_sd2.dta", replace
+capture program drop post_rmse
+program define post_rmse
+    args post morder method sample fit
+    tempvar d2
+    quietly generate double `d2' = (`fit' - ey)^2
+    quietly summarize `d2', meanonly
+    post `post' (`morder') ("`method'") (`sample') (sqrt(r(mean)))
+    drop `fit'
+end
+forvalues r = 1/100 {
+    quietly {
+        clear
+        set seed `=30000 + `r''
+        set obs 260
+        generate mix = runiform()
+        generate double x = cond(mix < .45, rnormal(22, 3), ///
+            cond(mix < .75, rnormal(36, 2.2), rnormal(58, 4)))
+        replace x = max(5, min(70, x))
+        generate double ey = 18 + .18 * x + 10 * exp(-((x - 24)^2) / 35) ///
+            - 16 * exp(-((x - 35)^2) / 18) + 8 * exp(-((x - 58)^2) / 50)
+        generate double y = ey + rnormal(0, 2)
+
+        npregress kernel y x
+        predict double f, mean
+        post_rmse `alt' 1 "npregress kernel" `r' f
+        npregress series y x
+        predict double f, mean
+        post_rmse `alt' 2 "npregress series" `r' f
+        local j 2
+        foreach k in 4 8 {
+            local ++j
+            mkspline sp `=`k' + 1' = x, pctile
+            regress y sp*
+            predict double f, xb
+            post_rmse `alt' `j' "Linear spline, `k' percentile knots" `r' f
+            drop sp*
+        }
+        foreach o in 3 4 {
+            foreach m in connect ols {
+                local ++j
+                nnsreg y x, order(`o') method(`m') noplot
+                predict double f
+                post_rmse `alt' `j' "nnsreg, method(`m') order(`o')" `r' f
+            }
+        }
+    }
 }
 postclose `alt'
+use "`out'/clustered_sd2.dta", clear
+collapse (mean) mean_rmse = rmse (sd) sd_rmse = rmse (count) samples = rmse, ///
+    by(morder method)
+format mean_rmse sd_rmse %6.3f
+list method mean_rmse sd_rmse samples, noobs
+export delimited method mean_rmse sd_rmse samples ///
+    using "`out'/clustered_sd2.csv", replace
 
-use "examples/altclust_raw.dta", clear
-gen msort = cond(model == "npregress kernel", 1, ///
-    cond(model == "npregress series", 2, ///
-    cond(model == "NNS OLS, order(3)", 3, 4)))
-collapse (mean) mean_rmse_true = rmse_true (sd) sd_rmse_true = rmse_true ///
-    (count) reps = rmse_true, by(model msort)
-sort msort
-format mean_rmse_true sd_rmse_true %6.3f
-list model mean_rmse_true sd_rmse_true reps, noobs
-export delimited model mean_rmse_true sd_rmse_true reps ///
-    using "manuscript/table_altclust.csv", replace
-
-di _n "ROBUSTNESS CHECKS COMPLETE"
+di _n "All coverage checks completed."

@@ -1,0 +1,38 @@
+. use texas_water, clear
+(Texas Municipal Water Infrastructure and Water Loss (Simulated))
+{\smallskip}
+. quietly nnsreg water_loss pipe_age, basis(age_) noplot
+{\smallskip}
+. regress water_loss age_*, vce(robust)
+{\smallskip}
+Linear regression                               Number of obs     =        300
+                                                F(9, 290)         =     917.59
+                                                Prob > F          =     0.0000
+                                                R-squared         =     0.9532
+                                                Root MSE          =     2.4554
+{\smallskip}
+\HLI{13}{\TOPT}\HLI{64}
+             {\VBAR}               Robust
+  water_loss {\VBAR} Coefficient  std. err.      t    P>|t|     [95\% conf. interval]
+\HLI{13}{\PLUS}\HLI{64}
+       age_1 {\VBAR}   .0071874   .3305189     0.02   0.983    -.6433326    .6577075
+       age_2 {\VBAR}   -.074646   .0904415    -0.83   0.410     -.252651     .103359
+       age_3 {\VBAR}    .037103   .0936454     0.40   0.692    -.1472078    .2214139
+       age_4 {\VBAR}  -.0078282   .0865879    -0.09   0.928    -.1782487    .1625922
+       age_5 {\VBAR}    .400398    .078797     5.08   0.000     .2453114    .5554845
+       age_6 {\VBAR}   .6634522   .0853857     7.77   0.000     .4953979    .8315065
+       age_7 {\VBAR}   .8036616   .0731977    10.98   0.000     .6595956    .9477277
+       age_8 {\VBAR}   1.088801   .0736235    14.79   0.000     .9438969    1.233705
+       age_9 {\VBAR}   .9895843   .1778019     5.57   0.000     .6396386     1.33953
+       _cons {\VBAR}   8.278635    1.37419     6.02   0.000     5.573985    10.98329
+\HLI{13}{\BOTT}\HLI{64}
+{\smallskip}
+. lincom age_9 - age_1
+{\smallskip}
+ ( 1)  - age_1 + age_9 = 0
+{\smallskip}
+\HLI{13}{\TOPT}\HLI{64}
+  water_loss {\VBAR} Coefficient  Std. err.      t    P>|t|     [95\% conf. interval]
+\HLI{13}{\PLUS}\HLI{64}
+         (1) {\VBAR}   .9823969    .375306     2.62   0.009      .243728    1.721066
+\HLI{13}{\BOTT}\HLI{64}

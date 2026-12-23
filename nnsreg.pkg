@@ -1,16 +1,15 @@
 v 3
 d nnsreg: Nonlinear Nonparametric Statistics regression for Stata
 d
-d Univariate NNS regression: partitions the data, computes regression
-d points, and represents the fitted curve as a linear spline with
-d data-driven knots. Includes predict and estat postestimation and the
-d three example datasets used in the help file (copy them to the current
-d folder with net get nnsreg).
+d nnsreg fits a connected line through segments of one regressor and lists
+d the range, number of observations, slope, and confidence interval of each
+d segment. It includes predict and three example datasets for the help file;
+d net get nnsreg copies the datasets into the current folder.
 d
 d Author: Eric A. Booth, Sr Researcher, Texas 2036
 d Support: eric.a.booth@gmail.com
 d Requires: Stata 16
-d Distribution-Date: 20261222
+d Distribution-Date: 20261223
 d License: MIT
 f code/nnsreg.ado
 f code/nnsreg_p.ado

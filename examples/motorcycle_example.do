@@ -1,353 +1,222 @@
-*! version 1.1.0  17jul2026
-*! Real-data illustration for the nnsreg Stata Journal manuscript.
+*! version 2.0.0  23dec2026
+*! Real-data illustration: the motorcycle crash-helmet data.
 *!
-*! Data: the motorcycle crash-helmet impact experiment (accelerometer readings
-*! against time after impact).  Originally Silverman (1985, JRSS-B 47: 1-52),
-*! reprinted in Fan and Gijbels (1996), and shipped by Stata Press as
-*! motorcycle.dta (webuse motorcycle); it is the dataset in the [R] lpoly
-*! examples.  The regressor (time) is heavily tied and clustered (94 distinct
-*! values in 133 observations), the mean response has a flat pre-impact run
-*! followed by a sharp trough and rebound, and the noise is strongly
-*! heteroskedastic, making this a demanding applied illustration.
+*! The data are 133 accelerometer readings against time after impact, first
+*! used by Silverman (1985, JRSS-B 47: 1-52), reprinted in Fan and Gijbels
+*! (1996), and shipped by Stata Press (webuse motorcycle).  Many readings share
+*! a time (94 distinct values), the mean is flat before the impact and then
+*! falls and rebounds sharply, and the spread differs a lot along the curve.
 *!
-*! Produces:
-*!   - manuscript/fig_moto_fits.pdf/.png : four fits, one method per panel
-*!   - manuscript/fig_moto_knots.pdf/.png: fit, knots, and segment-support diagnostic
-*!   - manuscript/table_moto_diag.csv    : in-sample diagnostics
-*!   - manuscript/table_moto_cv.csv      : repeated k-fold held-out RMSE
+*!   1. Fits in the full sample, with the slope of every segment
+*!   2. Repeated five-fold cross-validation, with folds of readings and with
+*!      folds of times.  Knots are always chosen in the training folds.
 *!
-*! Because the mean curve is unknown, method accuracy is judged by repeated
-*! k-fold cross-validation (held-out RMSE), the real-data analogue of the
-*! true-curve RMSE used with the simulated designs.  npregress kernel is scored
-*! through margins at the held-out regressor values; npregress series uses
-*! predict, tolerance(100).  nnsreg, regress, and mkspline+regress score held-out
-*! rows directly with predict.
+*! Run it from the top folder of the repository; it needs an internet
+*! connection.  Tables and graphs go to examples/output/, and the fitted values
+*! that r_fidelity.R reads go to examples/moto_for_r.csv.
 clear all
 set more off
-set scheme sj
+capture set scheme stsj
+if _rc set scheme sj
 // Use the copy of the command in this repository, ahead of any installed copy.
 // The absolute path keeps working if a later line changes the folder.
 adopath ++ "`c(pwd)'/code"
-cap mkdir "manuscript"
-
-// Featured partition depth for the single-run figures and slope table.
-local ORD = 3
-// Cross-validation settings.
-local CVREPS = 20
-local KFOLD  = 5
-local CVSEED = 90210
-
+capture mkdir "examples/output"
+local out "examples/output"
 which nnsreg
 
-// Grayscale-safe brand grays (print and screen): dark navy fit, mid-gray dots.
-local CDOT  "gs9"
-local CFIT  "27 45 85"
-local CFIT2 "108 122 141"
+local REPEATS 20
+local SEED    90210
 
 // ---------------------------------------------------------------------------
-// Load and describe
+// Fit one method to the observations with train == 1 and predict for all.
+// ---------------------------------------------------------------------------
+capture program drop fit_train
+program define fit_train
+    args method new
+    if "`method'" == "linear" {
+        regress accel time if train
+        predict double `new', xb
+    }
+    else if "`method'" == "cubic5" {
+        // restricted cubic spline, 5 knots at percentiles of the training data
+        mkspline _s = time if train, cubic nknots(5)
+        matrix _k = r(knots)
+        drop _s*
+        local knots
+        forvalues j = 1/`=colsof(_k)' {
+            local knots `knots' `=_k[1, `j']'
+        }
+        mkspline _s = time, cubic knots(`knots')
+        regress accel _s* if train
+        predict double `new', xb
+        drop _s*
+    }
+    else if "`method'" == "pctile8" {
+        // linear spline, 8 knots at percentiles of the training data
+        _pctile time if train, nquantiles(9)
+        local knots
+        forvalues j = 1/8 {
+            local knots `knots' `=r(r`j')'
+        }
+        local knots : list uniq knots
+        local j 0
+        foreach k of local knots {
+            local ++j
+            generate double _s`j' = max(0, time - `k')
+        }
+        regress accel time _s* if train
+        predict double `new', xb
+        drop _s*
+    }
+    else if "`method'" == "kernel" {
+        // predictions at the held-out times come from margins
+        generate double `new' = .
+        npregress kernel accel time if train
+        levelsof time if !train, local(times)
+        margins, at(time = (`times')) predict(mean)
+        matrix _p = r(b)
+        local j 0
+        foreach t of local times {
+            local ++j
+            replace `new' = _p[1, `j'] if !train & abs(time - `t') < .001
+        }
+    }
+    else if "`method'" == "series" {
+        npregress series accel time if train
+        predict double `new', mean tolerance(100)
+    }
+    else {
+        // connect3, connect4, ols3, ols4
+        local m = substr("`method'", 1, strlen("`method'") - 1)
+        local o = substr("`method'", -1, 1)
+        nnsreg accel time if train, method(`m') order(`o') noplot
+        predict double `new'
+    }
+end
+
+local methods linear cubic5 pctile8 kernel series connect4 ols4 connect3 ols3
+local lab_linear   "Linear regression"
+local lab_cubic5   "Restricted cubic spline, 5 knots"
+local lab_pctile8  "Linear spline, 8 percentile knots"
+local lab_kernel   "npregress kernel"
+local lab_series   "npregress series"
+local lab_connect4 "nnsreg"
+local lab_ols4     "nnsreg, method(ols)"
+local lab_connect3 "nnsreg, order(3)"
+local lab_ols3     "nnsreg, method(ols) order(3)"
+
+// ---------------------------------------------------------------------------
+// 1. Fits in the full sample
 // ---------------------------------------------------------------------------
 webuse motorcycle, clear
-count
-local Nmoto = r(N)
-quietly levelsof time, local(utimes)
-di as text "N = `Nmoto', distinct time values = " `: word count `utimes''
+quietly levelsof time
+di as text "Readings: " _N ", distinct times: " r(r)
 
-// ---------------------------------------------------------------------------
-// Helper: in-sample RMSE against the observed outcome (no true curve here)
-// ---------------------------------------------------------------------------
-capture program drop moto_rmse
-program define moto_rmse, rclass
-    syntax, Fitvar(name) Yvar(name)
-    tempvar e2
-    quietly gen double `e2' = (`yvar' - `fitvar')^2
-    quietly summarize `e2', meanonly
-    return scalar rmse = sqrt(r(mean))
-    quietly correlate `yvar' `fitvar'
-    return scalar r2 = r(rho)^2
-end
+nnsreg accel time, vce(robust) slopes noplot
+nnsreg, slopeplot graph_opts(name(slopes, replace))
+graph export "`out'/motorcycle_slopes.pdf", replace
+graph export "`out'/motorcycle_slopes.png", replace width(2000)
 
-// Panel: gray dots + one dark fitted curve, one method per panel.
-capture program drop moto_panel
-program define moto_panel
-    syntax, Fitvar(name) PTitle(string asis) PSub(string asis) GName(name)
-    twoway ///
-        (scatter accel time, mcolor("108 122 141%45") msymbol(Oh) msize(small)) ///
-        (line `fitvar' time, sort lcolor("27 45 85") lwidth(medthick)), ///
-        title(`ptitle', size(medsmall) position(11) span) ///
-        subtitle(`psub', size(small) position(11) span color("108 122 141")) ///
-        ytitle("") xtitle("") ///
-        ylabel(-150(50)100, labsize(small) angle(horizontal)) ///
-        xlabel(0(20)60, labsize(small)) ///
-        legend(off) graphregion(color(white)) name(`gname', replace) nodraw
-end
-
-tempname diag
-postfile `diag' str30 model double(r2 rmse_obs) nknots using ///
-    "examples/moto_diag.dta", replace
-
-// ---------------------------------------------------------------------------
-// Single-run fits (in sample) and the fits figure
-// ---------------------------------------------------------------------------
-regress accel time
-predict double fit_lin, xb
-moto_rmse, fitvar(fit_lin) yvar(accel)
-post `diag' ("Linear regression") (r(r2)) (r(rmse)) (0)
-local rl : di %5.2f r(rmse)
-
-quietly npregress kernel accel time
-predict double fit_np, mean
-moto_rmse, fitvar(fit_np) yvar(accel)
-post `diag' ("npregress kernel") (r(r2)) (r(rmse)) (.)
-local rk : di %5.2f r(rmse)
-
-quietly npregress series accel time
-predict double fit_series, mean
-moto_rmse, fitvar(fit_series) yvar(accel)
-post `diag' ("npregress series") (r(r2)) (r(rmse)) (.)
-
-nnsreg accel time, order(`ORD') method(connect) noplot
-local k_conn : word count `e(knots)'
-predict double fit_conn
-moto_rmse, fitvar(fit_conn) yvar(accel)
-post `diag' ("NNS connect, order(`ORD')") (r(r2)) (r(rmse)) (`k_conn')
-local rc : di %5.2f r(rmse)
-
-nnsreg accel time, order(`ORD') method(ols) vce(robust) noplot
-local k_ols : word count `e(knots)'
-predict double fit_ols
-moto_rmse, fitvar(fit_ols) yvar(accel)
-post `diag' ("NNS OLS, order(`ORD')") (r(r2)) (r(rmse)) (`k_ols')
-local ro : di %5.2f r(rmse)
-estimates store moto_ols
-
-nnsreg accel time, order(`ORD') method(ols) noise(median) noplot
-predict double fit_ols_med
-moto_rmse, fitvar(fit_ols_med) yvar(accel)
-post `diag' ("NNS OLS, order(`ORD') median") (r(r2)) (r(rmse)) (`: word count `e(knots)'')
-postclose `diag'
-
-moto_panel, fitvar(fit_lin) ptitle("A. Linear regression") ///
-    psub("In-sample RMSE = `rl'") gname(m_p1)
-moto_panel, fitvar(fit_np) ptitle("B. npregress kernel") ///
-    psub("In-sample RMSE = `rk'") gname(m_p2)
-moto_panel, fitvar(fit_conn) ptitle("C. NNS connect, order(`ORD')") ///
-    psub("In-sample RMSE = `rc'") gname(m_p3)
-moto_panel, fitvar(fit_ols) ptitle("D. NNS OLS, order(`ORD')") ///
-    psub("In-sample RMSE = `ro'") gname(m_p4)
-graph combine m_p1 m_p2 m_p3 m_p4, cols(2) imargin(small) ///
+quietly {
+    regress accel time
+    predict double f_linear, xb
+    npregress kernel accel time
+    predict double f_kernel, mean
+    nnsreg accel time, noplot
+    predict double f_connect4
+    nnsreg accel time, method(ols) noplot
+    predict double f_ols4
+}
+local panels
+foreach m in linear kernel connect4 ols4 {
+    twoway (scatter accel time, msymbol(Oh) msize(small) mcolor(gs10)) ///
+        (line f_`m' time, sort lcolor(black) lpattern(solid) lwidth(medthick)), ///
+        title("`lab_`m''", size(medsmall)) ytitle("") xtitle("") legend(off) ///
+        name(g_`m', replace) nodraw
+    local panels `panels' g_`m'
+}
+graph combine `panels', cols(2) imargin(small) ///
     l1title("Acceleration (g)", size(small)) ///
     b1title("Time after impact (milliseconds)", size(small)) ///
-    note("Gray dots: 133 accelerometer readings.  Dark line: fitted values.", size(vsmall)) ///
-    graphregion(color(white)) xsize(7.5) ysize(6) name(moto_fits, replace)
-graph export "manuscript/fig_moto_fits.pdf", replace
-graph export "manuscript/fig_moto_fits.png", replace width(2200)
+    xsize(7.5) ysize(6) name(fits, replace)
+graph export "`out'/motorcycle_fits.pdf", replace
+graph export "`out'/motorcycle_fits.png", replace width(2000)
 
-// Segment diagnostic: the upper panel shows the fitted curve and knots.  The
-// lower panel shows the slope assigned to each x range, its conditional 95%
-// interval, and the number of observations in that range.  Thinly supported
-// ranges are dashed so the display prompts investigation rather than turning
-// every knot into a threshold claim.
-estimates restore moto_ols
-local klist "`e(knots)'"
-matrix S_moto = e(segments)
-local tcrit = invttail(e(df_r), .025)
-twoway ///
-    (scatter accel time, mcolor("108 122 141%45") msymbol(Oh) msize(small)) ///
-    (line fit_ols time, sort lcolor("27 45 85") lwidth(medthick)), ///
-    xline(`klist', lcolor("108 122 141") lpattern(shortdash) lwidth(vthin)) ///
-    ytitle("Acceleration (g)", size(small)) ///
-    xtitle("Time after impact (milliseconds)", size(small)) ///
-    ylabel(-150(50)100, labsize(small) angle(horizontal)) xlabel(0(20)60, labsize(small)) ///
-    legend(order(2 "NNS OLS fit, order(`ORD')") rows(1) size(small) position(5) ///
-        region(lcolor(none))) ///
-    graphregion(color(white)) xsize(7) ysize(3.8) name(moto_curve, replace) nodraw
-
+// fitted values for r_fidelity.R
 preserve
-clear
-svmat double S_moto, names(col)
-gen double x_mid = (x_lo + x_hi) / 2
-gen double ci_lo = slope - `tcrit' * se
-gen double ci_hi = slope + `tcrit' * se
-gen byte sparse = n < 5
-gen byte label_slot = mod(_n, 4)
-gen str8 n_label = "n=" + string(n, "%2.0f")
-
-twoway ///
-    (pcspike slope x_lo slope x_hi if !sparse, lcolor("27 45 85") lwidth(medthick)) ///
-    (rcap ci_lo ci_hi x_mid if !sparse, lcolor("27 45 85") lwidth(vthin)) ///
-    (pcspike slope x_lo slope x_hi if sparse, lcolor(gs7) lpattern(shortdash) lwidth(medthick)) ///
-    (rcap ci_lo ci_hi x_mid if sparse, lcolor(gs7) lpattern(shortdash) lwidth(vthin)) ///
-    (scatter slope x_mid if label_slot == 0, msymbol(O) msize(vsmall) mcolor("27 45 85") ///
-        mlabel(n_label) mlabsize(vsmall) mlabposition(12) mlabcolor(gs5)) ///
-    (scatter slope x_mid if label_slot == 1, msymbol(O) msize(vsmall) mcolor("27 45 85") ///
-        mlabel(n_label) mlabsize(vsmall) mlabposition(6) mlabcolor(gs5)) ///
-    (scatter slope x_mid if label_slot == 2, msymbol(O) msize(vsmall) mcolor("27 45 85") ///
-        mlabel(n_label) mlabsize(vsmall) mlabposition(11) mlabcolor(gs5)) ///
-    (scatter slope x_mid if label_slot == 3, msymbol(O) msize(vsmall) mcolor("27 45 85") ///
-        mlabel(n_label) mlabsize(vsmall) mlabposition(5) mlabcolor(gs5)), ///
-    yline(0, lcolor(gs8) lpattern(dot)) ///
-    ytitle("Slope (g per millisecond)", size(small)) ///
-    xtitle("Time after impact (milliseconds)", size(small)) ///
-    ylabel(-200(50)150, labsize(small) angle(horizontal)) ///
-    xlabel(0(20)60, labsize(small)) ///
-    legend(order(1 "Slope over range" 2 "95% conditional robust interval" ///
-        3 "Range with n < 5") rows(1) size(vsmall) position(6) region(lcolor(none))) ///
-    note("Labels report observations in each x range.  Robust intervals condition on the selected knots.", ///
-        size(vsmall)) ///
-    graphregion(color(white)) xsize(7) ysize(3.8) name(moto_slopes, replace) nodraw
+rename (f_connect4 f_ols4) (connect_fit ols_fit)
+export delimited time accel connect_fit ols_fit using "examples/moto_for_r.csv", replace
 restore
 
-graph combine moto_curve moto_slopes, cols(1) imargin(small) ///
-    note("Knots and large local slopes flag ranges for inspection; they are not estimated thresholds.", ///
-        size(vsmall)) ///
-    graphregion(color(white)) xsize(7) ysize(7.2) name(moto_knots, replace)
-graph export "manuscript/fig_moto_knots.pdf", replace
-graph export "manuscript/fig_moto_knots.png", replace width(2000)
-
-// Diagnostics table
-use "examples/moto_diag.dta", clear
-format r2 rmse_obs %6.3f
-list, noobs
-export delimited using "manuscript/table_moto_diag.csv", replace
-
-// Featured slope table (for a manuscript log excerpt / reference)
-di _n "=== per-segment slopes on the featured NNS OLS fit ==="
-webuse motorcycle, clear
-nnsreg accel time, order(`ORD') method(ols) vce(robust) noplot slopes
-
 // ---------------------------------------------------------------------------
-// Repeated k-fold cross-validation: held-out RMSE by method
+// 2. Cross-validation
+//    Readings at the smallest and largest time always stay in the training
+//    data, so no method has to predict outside its range.  With folds of
+//    readings, a held-out reading can share its time with a training reading.
+//    With folds of times, it cannot.
 // ---------------------------------------------------------------------------
-di _n "=== Repeated `KFOLD'-fold CV, `CVREPS' repeats ==="
+di _n "=== Five-fold cross-validation, `REPEATS' repeats ==="
 webuse motorcycle, clear
-// Fixed restricted-cubic-spline basis at full-sample percentile knots.  This
-// comparator uses only the marginal distribution of time, but its basis is
-// fixed before the folds rather than recomputed inside each training fold.
-mkspline msp = time, cubic nknots(5)
-
-tempname cv
-postfile `cv' str24 method double rmse int rep using "examples/moto_cv.dta", replace
-
-// The kernel estimator is scored at held-out time values through margins.
-// The series estimator uses predict, tolerance(100), which permits scoring
-// within the endpoint-bounded held-out set even when a training-fold spline
-// basis has a narrower internal support.
-local methods "linear mksp kernel series conn ols olsmed"
-local npfail = 0
-local seriesfail = 0
-
-// The observations at the smallest and largest time are always kept in the
-// training set (fold 0), so every held-out point is interior to the training
-// range.  Thus each repeat scores 131 of the 133 observations.  Random folds
-// operate at the observation level, so tied time values can appear in both
-// training and validation data; the estimand is prediction for another
-// reading at a partly familiar time, not prediction at an unseen time value.
 quietly summarize time, meanonly
-local tmin = r(min)
-local tmax = r(max)
-
-forvalues rep = 1/`CVREPS' {
-    set seed `=`CVSEED' + `rep''
-    quietly gen double u = runiform()
-    quietly xtile fold = u, nq(`KFOLD')
-    quietly replace fold = 0 if time == `tmin' | time == `tmax'
-    // One OOS prediction column per method
-    foreach m of local methods {
-        quietly gen double p_`m' = .
-    }
-    forvalues k = 1/`KFOLD' {
-        // ----- arms that predict out-of-sample directly -----
-        quietly regress accel time if fold != `k'
-        quietly predict double _tmp, xb
-        quietly replace p_linear = _tmp if fold == `k'
-        drop _tmp
-
-        quietly regress accel msp* if fold != `k'
-        quietly predict double _tmp, xb
-        quietly replace p_mksp = _tmp if fold == `k'
-        drop _tmp
-
-        capture quietly nnsreg accel time if fold != `k', order(`ORD') method(connect) noplot
-        if _rc == 0 {
-            quietly predict double _tmp
-            quietly replace p_conn = _tmp if fold == `k'
-            drop _tmp
-        }
-        capture quietly nnsreg accel time if fold != `k', order(`ORD') method(ols) noplot
-        if _rc == 0 {
-            quietly predict double _tmp
-            quietly replace p_ols = _tmp if fold == `k'
-            drop _tmp
-        }
-        capture quietly nnsreg accel time if fold != `k', order(`ORD') method(ols) noise(median) noplot
-        if _rc == 0 {
-            quietly predict double _tmp
-            quietly replace p_olsmed = _tmp if fold == `k'
-            drop _tmp
-        }
-
-        // ----- npregress arms: held-out predictions via margins at() -----
-        levelsof time if fold == `k', local(hv)
-        capture {
-            quietly npregress kernel accel time if fold != `k'
-            quietly margins, at(time=(`hv')) predict(mean)
-            matrix P = r(b)
-            local i = 0
-            foreach v of local hv {
-                local ++i
-                quietly replace p_kernel = P[1, `i'] if fold == `k' & abs(time - `v') < 0.001
+generate byte ends = time == r(min) | time == r(max)
+tempname cv
+postfile `cv' str8 folds int repeat byte morder str36 method ///
+    double rmse int(predicted heldout) using "`out'/motorcycle_cv.dta", replace
+foreach kind in reading time {
+    forvalues r = 1/`REPEATS' {
+        set seed `=`SEED' + `r''
+        quietly {
+            capture drop u fold
+            generate double u = runiform()
+            if "`kind'" == "time" bysort time (u): replace u = u[1]
+            egen fold = group(u) if !ends
+            summarize fold, meanonly
+            replace fold = 1 + mod(fold, 5) if !ends
+            replace fold = 0 if ends
+            foreach m of local methods {
+                capture drop p_`m'
+                generate double p_`m' = .
+            }
+            forvalues k = 1/5 {
+                capture drop train
+                generate byte train = fold != `k'
+                foreach m of local methods {
+                    capture drop _new
+                    capture fit_train `m' _new
+                    if _rc == 0 replace p_`m' = _new if !train
+                    capture drop _s*
+                }
             }
         }
-        if _rc local ++npfail
-
-        capture {
-            quietly npregress series accel time if fold != `k'
-            quietly predict double _tmp_series, mean tolerance(100)
-            quietly replace p_series = _tmp_series if fold == `k'
-            drop _tmp_series
+        local j 0
+        foreach m of local methods {
+            local ++j
+            tempvar e2
+            quietly generate double `e2' = (accel - p_`m')^2 if !ends
+            quietly summarize `e2', meanonly
+            local mse = r(mean)
+            local n = r(N)
+            quietly count if !ends
+            post `cv' ("`kind'") (`r') (`j') ("`lab_`m''") (sqrt(`mse')) (`n') (r(N))
+            drop `e2'
         }
-        if _rc local ++seriesfail
     }
-    // One held-out RMSE per method for this repeat (over all N rows)
-    foreach m of local methods {
-        tempvar e2
-        quietly gen double `e2' = (accel - p_`m')^2
-        quietly summarize `e2', meanonly
-        post `cv' ("`m'") (sqrt(r(mean))) (`rep')
-        drop `e2' p_`m'
-    }
-    drop u fold
-    if mod(`rep', 5) == 0 di as text "  CV repeat `rep' of `CVREPS'"
+    di as text "  folds of `kind's: done"
 }
 postclose `cv'
-di as text "npregress margins failures across all CV folds: `npfail'"
-di as text "npregress series margins failures across all CV folds: `seriesfail'"
-assert `npfail' == 0
-assert `seriesfail' == 0
 
-use "examples/moto_cv.dta", clear
-gen msort = .
-local i = 0
-foreach m of local methods {
-    local ++i
-    quietly replace msort = `i' if method == "`m'"
-}
-gen str30 label = ""
-replace label = "Linear regression"          if method == "linear"
-replace label = "Restricted cubic spline (5)" if method == "mksp"
-replace label = "npregress kernel"            if method == "kernel"
-replace label = "npregress series"            if method == "series"
-replace label = "NNS connect, order(`ORD')"     if method == "conn"
-replace label = "NNS OLS, order(`ORD')"         if method == "ols"
-replace label = "NNS OLS, order(`ORD') median"  if method == "olsmed"
+use "`out'/motorcycle_cv.dta", clear
+generate share = predicted / heldout
+collapse (mean) mean_rmse = rmse share_predicted = share (sd) sd_rmse = rmse ///
+    (count) repeats = rmse, by(folds morder method)
+label variable mean_rmse "Held-out RMSE, mean over repeats"
+label variable sd_rmse "Held-out RMSE, SD over repeats"
+label variable share_predicted "Share of held-out readings with a prediction"
+format mean_rmse sd_rmse %5.1f
+format share_predicted %5.3f
+list folds method mean_rmse sd_rmse share_predicted repeats, sepby(folds) noobs
+export delimited folds method mean_rmse sd_rmse share_predicted repeats using ///
+    "`out'/motorcycle_cv.csv", replace
 
-collapse (mean) mean_cv_rmse = rmse (sd) sd_cv_rmse = rmse (count) reps = rmse, ///
-    by(method label msort)
-sort msort
-format mean_cv_rmse sd_cv_rmse %6.3f
-list label mean_cv_rmse sd_cv_rmse reps, noobs
-export delimited label mean_cv_rmse sd_cv_rmse reps using ///
-    "manuscript/table_moto_cv.csv", replace
-
-di _n "MOTORCYCLE EXAMPLE COMPLETE"
+di _n "Motorcycle example completed."

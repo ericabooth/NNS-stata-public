@@ -1,0 +1,37 @@
+. estimates store edu_connect
+{\smallskip}
+. quietly nnsreg staar_pass spend_pupil, method(ols) noplot
+{\smallskip}
+. estimates store edu_ols
+{\smallskip}
+. estimates table edu_connect edu_ols, b(\%9.3f) se(\%9.3f) stats(r2 rmse N)
+{\smallskip}
+\HLI{13}{\TOPT}\HLI{24}
+    Variable {\VBAR} edu_con{\tytilde}t    edu_ols   
+\HLI{13}{\PLUS}\HLI{24}
+ spend_pupil {\VBAR}     4.837       5.656  
+             {\VBAR}     2.482       3.032  
+       knot1 {\VBAR}    -3.804      -5.955  
+             {\VBAR}     2.539       3.655  
+       knot2 {\VBAR}     3.486       4.587  
+             {\VBAR}     0.921       1.541  
+       knot3 {\VBAR}     3.276       4.372  
+             {\VBAR}     0.956       1.546  
+       knot4 {\VBAR}    -1.352      -1.455  
+             {\VBAR}     0.956       1.513  
+       knot5 {\VBAR}    -4.131      -5.976  
+             {\VBAR}     0.945       1.467  
+       knot6 {\VBAR}    -1.931      -0.171  
+             {\VBAR}     0.896       1.416  
+       knot7 {\VBAR}     0.410      -0.920  
+             {\VBAR}     0.933       1.558  
+       knot8 {\VBAR}     0.155      -0.018  
+             {\VBAR}     2.286       3.469  
+       _cons {\VBAR}    13.177      10.091  
+             {\VBAR}    14.325      16.621  
+\HLI{13}{\PLUS}\HLI{24}
+          r2 {\VBAR}     0.948       0.950  
+        rmse {\VBAR}     4.179       4.090  
+           N {\VBAR}       250         250  
+\HLI{13}{\BOTT}\HLI{24}
+                          Legend: b/se

@@ -3,7 +3,8 @@
 {vieweralsosee "[R] regress" "help regress"}{...}
 {vieweralsosee "[R] npregress kernel" "help npregress kernel"}{...}
 {vieweralsosee "[R] lpoly" "help lpoly"}{...}
-{vieweralsosee "[R] mkspline" "help mkspline"}{...}
+{vieweralsosee "[R] makespline" "help makespline"}{...}
+{vieweralsosee "mkspline (Stata 17 or earlier)" "help mkspline"}{...}
 {vieweralsosee "coefplot" "help coefplot"}{...}
 {viewerjumpto "Syntax" "nnsreg##syntax"}{...}
 {viewerjumpto "Description" "nnsreg##description"}{...}
@@ -50,7 +51,7 @@ options {opt level(#)}, {opt fitted}, {opt coefficients}, {opt slopes},
 {syntab:Reporting}
 {synopt:{opt l:evel(#)}}set confidence level; default is {cmd:level(95)}{p_end}
 {synopt:{opt vce(vcetype)}}{it:vcetype} may be {opt r:obust}, {opt cl:uster} {it:clustvar}, {opt hc3}, or {opt hc3} {it:clustvar}{p_end}
-{synopt:{opt fit:ted}}also report the fitted value at the ends of every segment{p_end}
+{synopt:{opt fit:ted}}also report the fitted value at the two ends and at every knot{p_end}
 {synopt:{opt coef:ficients}}also report the spline coefficients: the first slope and the changes in slope{p_end}
 {synopt:{opt nohe:ader}}leave out the lines above the table{p_end}
 {synopt:{opt notab:le}}leave out the table of segments{p_end}
@@ -59,7 +60,7 @@ options {opt level(#)}, {opt fitted}, {opt coefficients}, {opt slopes},
 {syntab:Graph}
 {synopt:{opt nop:lot}}draw no graph{p_end}
 {synopt:{opt slopep:lot}}graph the slope of every segment, instead of the data and the fit{p_end}
-{synopt:{opt knotl:ines}}add vertical lines at the interior knots{p_end}
+{synopt:{opt knotl:ines}}add vertical lines at the knots{p_end}
 {synopt:{opt tx2036style}}draw the graph in the Texas 2036 house colors{p_end}
 {synopt:{opt graph_opts(string)}}pass additional {help twoway} graph options{p_end}
 
@@ -131,7 +132,7 @@ After {cmd:method(connect)} with {cmd:partition(xy)} or {cmd:noise(median)}, no 
 {opt level(#)} sets the confidence level for the reported intervals; the default is {cmd:level(95)} or as set by {helpb set level}.
 
 {phang}
-{opt vce(vcetype)} requests standard errors that allow the error variance to change with the regressor.  {it:vcetype} may be {opt robust}, {opt cluster} {it:clustvar}, {opt hc3}, or {opt hc3} {it:clustvar}.  With {it:clustvar}, they also allow observations in the same cluster to be correlated.  {opt hc3} adjusts each residual, or each cluster of residuals, for its leverage, as {helpb regress} does; choose it when the first or last segment has fewer than 50 observations or there are few clusters (see {help nnsreg##cautions:Reading the results}).  Without this option, the standard errors assume independent observations with the same error variance at every value of the regressor.  The option is allowed with {cmd:method(ols)} and with the default form of {cmd:method(connect)}, that is, {cmd:partition(xonly)} and {cmd:noise(mean)}.
+{opt vce(vcetype)} requests standard errors that allow the error variance to change with the regressor.  {it:vcetype} may be {opt robust}, {opt cluster} {it:clustvar}, {opt hc3}, or {opt hc3} {it:clustvar}.  With {it:clustvar}, they also allow observations in the same cluster to be correlated.  Observations with a missing value of {it:clustvar} are left out before the segments are formed.  {opt hc3} adjusts each residual, or each cluster of residuals, for its leverage, as {helpb regress} does; choose it when the first or last segment has fewer than 50 observations or there are few clusters (see {help nnsreg##cautions:Reading the results}).  Without this option, the standard errors assume independent observations with the same error variance at every value of the regressor.  The option is allowed with {cmd:method(ols)} and with the default form of {cmd:method(connect)}, that is, {cmd:partition(xonly)} and {cmd:noise(mean)}.
 
 {phang}
 {it:The table of segments} is the standard output and is also stored in {cmd:e(segments)}.  Each slope is the sum of the spline coefficients up to that segment, the quantity that the {helpb lincom} example below computes.  An observation at a knot counts in the segment that begins there.  With {cmd:method(connect)}, a slope joins the averages of two neighboring groups, so it also uses observations just outside its range.
@@ -154,7 +155,7 @@ After {cmd:method(connect)} with {cmd:partition(xy)} or {cmd:noise(median)}, no 
 {opt slopeplot} graphs the slopes instead: one horizontal line per segment, as wide as its range and at the height of its slope, with a confidence interval and a line at zero.  Slopes from ranges with fewer than {opt minobs()} observations are dashed.  {cmd:nnsreg, slopeplot} draws this graph from the results in memory.
 
 {phang}
-{opt knotlines} adds vertical dashed lines at the interior knots.
+{opt knotlines} adds vertical dashed lines at the knots.
 
 {phang}
 {opt tx2036style} draws the graph in the Texas 2036 house colors.  This is an
@@ -285,7 +286,7 @@ and a simulation study:{p_end}
 {synopt:{cmd:e(model)}}{cmd:connect} for the connected fit; {cmd:ols} for the least-squares fit{p_end}
 {synopt:{cmd:e(noise)}}{cmd:mean} or {cmd:median}{p_end}
 {synopt:{cmd:e(partition)}}{cmd:xy} or {cmd:xonly}{p_end}
-{synopt:{cmd:e(knotlist)}}space-separated interior knots{p_end}
+{synopt:{cmd:e(knotlist)}}knots, separated by spaces{p_end}
 {synopt:{cmd:e(vce)}}{cmd:ols}, {cmd:robust}, {cmd:cluster}, {cmd:hc3}, or {cmd:none}{p_end}
 {synopt:{cmd:e(vcetype)}}display label for robust or cluster-robust standard errors, when applicable{p_end}
 {synopt:{cmd:e(clustvar)}}cluster variable, if the standard errors are clustered{p_end}
@@ -295,9 +296,9 @@ and a simulation study:{p_end}
 {synopt:{cmd:e(b)}}coefficient vector{p_end}
 {synopt:{cmd:e(beta)}}standardized coefficient vector{p_end}
 {synopt:{cmd:e(V)}}variance-covariance matrix; not stored when {cmd:e(vce)} is {cmd:none}{p_end}
-{synopt:{cmd:e(knotmat)}}interior knot locations (full precision, column vector), if there are any{p_end}
+{synopt:{cmd:e(knotmat)}}knots in full precision (column vector), if there are any{p_end}
 {synopt:{cmd:e(segments)}}one row per segment: x_lo, x_hi, slope, se, n{p_end}
-{synopt:{cmd:e(fitted)}}one row per end of a segment: x, fitted, se{p_end}
+{synopt:{cmd:e(fitted)}}one row for each end and knot: x, fitted, se{p_end}
 
 {p2col 5 20 24 2: Functions}{p_end}
 {synopt:{cmd:e(sample)}}marks estimation sample{p_end}
@@ -348,18 +349,18 @@ are merged, and their y values are averaged with weights equal to the group
 sizes.
 
 {phang}
-3. {it:Boundary points.}  At the smallest x, {cmd:nnsreg} fits one line to the
+3. {it:Ends.}  At the smallest x, {cmd:nnsreg} fits one line to the
 observations up to the first regression point and another to the observations
-up to halfway there.  The boundary y is the average of the two predictions,
-weighted by the number of observations in each fit.  If the first fit would
-use fewer than six observations, or the second would have a single x value,
-the boundary y is the center of the outcome among the observations at the
+up to halfway there.  The height at this end is the average of the two
+predictions, weighted by the number of observations in each fit.  If the first
+fit would use fewer than six observations, or the second would have a single x
+value, the height is the center of the outcome among the observations at the
 smallest x.  The largest x is handled in the same way.
 
 {phang}
-4. {it:Knots.}  The points are sorted by x, and a boundary point that has the
-same x as a regression point is averaged with it.  The first and last points
-are the ends of the curve.  The points between them are the interior knots,
+4. {it:Knots.}  The points are sorted by x, and an end that has the same x as a
+regression point is averaged with it.  The first and last points are the two
+ends of the curve.  The x values of the points between them are the knots,
 k1 < k2 < ... < kM.
 
 {phang}
@@ -389,7 +390,7 @@ and when the sample has at least 2^{it:order} observations, because the R
 function uses no higher order.  A value that equals the mean of its group can be
 an exception: {cmd:nnsreg} puts it in the lower group, and the R function in
 either one, depending on rounding error.  By default the R package uses another
-center and chooses the order from the data, and its boundary points follow other
+center and chooses the order from the data, and its two ends follow other
 rules, so the default fits of the two programs differ.
 
 {marker edge}{...}
@@ -486,7 +487,7 @@ Each interval is for the slope of one segment, with the knots taken as
 given: for {cmd:method(ols)}, the slope of the best linear spline with those
 knots, and for {cmd:method(connect)}, the slope of the line between the expected
 values of two neighboring group averages (in the first and last segments, of the
-end point and the nearest group average).  It is not an interval for the average slope of a curve that
+end and the nearest group average).  It is not an interval for the average slope of a curve that
 bends inside the segment.  A knot is a group mean (or median, with
 {cmd:noise(median)}), not an estimated threshold; to estimate a threshold, see
 {helpb threshold}.  The relationship is

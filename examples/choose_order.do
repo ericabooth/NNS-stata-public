@@ -227,7 +227,8 @@ void spline_errors(string scalar y, string scalar x, string scalar fold,
     st_replacematrix(table, T)
 }
 
-// knots at the percentiles that mkspline uses; v is sorted, equal knots count once
+// knots at the percentiles that mkspline uses; v is sorted, and equal knots
+// count once
 real colvector spline_knots(real colvector v, real scalar k, real scalar cubic)
 {
     real colvector p, i, t

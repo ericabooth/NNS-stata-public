@@ -1,4 +1,4 @@
-*! version 2.1.0  24dec2026
+*! version 2.2.0  25dec2026
 *! Real-data illustration: the motorcycle crash-helmet data.
 *!
 *! The data are 133 accelerometer readings against time after impact, first
@@ -54,11 +54,7 @@ do "examples/choose_order.do"
 capture program drop fit_train
 program define fit_train
     args method new
-    if "`method'" == "linear" {
-        regress accel time if train
-        predict double `new', xb
-    }
-    else if substr("`method'", 1, 5) == "cubic" {
+    if substr("`method'", 1, 5) == "cubic" {
         // restricted cubic spline: cubic5, or cubiccv for the chosen number of
         // knots.  mkspline counts every observation when it places the outer
         // knots, so the others are dropped while it does.
@@ -139,9 +135,8 @@ program define fit_train
     }
 end
 
-local methods linear cubic5 cubiccv pctile8 pctilecv kernel series ///
+local methods cubic5 cubiccv pctile8 pctilecv kernel series ///
     connect4 connectcv ols4 olscv connect3 connect5 ols3 ols5
-local lab_linear   "Linear regression"
 local lab_cubic5   "Restricted cubic spline, 5 knots"
 local lab_cubiccv  "Restricted cubic spline, chosen number of knots"
 local lab_pctile8  "Linear spline, 8 percentile knots"
@@ -165,7 +160,8 @@ quietly levelsof time
 di as text "Readings: " _N ", distinct times: " r(r)
 
 nnsreg accel time, vce(hc3) noplot
-nnsreg, slopeplot graph_opts(name(slopes, replace))
+nnsreg, slopeplot graph_opts(name(slopes, replace) ///
+    ytitle("Slope (g per millisecond)") xtitle("Time after impact (milliseconds)"))
 graph export "`out'/motorcycle_slopes.pdf", replace
 graph export "`out'/motorcycle_slopes.png", replace width(2000)
 
@@ -176,7 +172,8 @@ foreach m in connect ols {
     local o_`m'cv = r(order)
 }
 nnsreg accel time, order(`o_connectcv') vce(hc3) noplot
-nnsreg, slopeplot graph_opts(name(slopes_chosen, replace))
+nnsreg, slopeplot graph_opts(name(slopes_chosen, replace) ///
+    ytitle("Slope (g per millisecond)") xtitle("Time after impact (milliseconds)"))
 graph export "`out'/motorcycle_slopes_chosen.pdf", replace
 graph export "`out'/motorcycle_slopes_chosen.png", replace width(2000)
 

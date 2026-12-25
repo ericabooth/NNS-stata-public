@@ -21,12 +21,12 @@
 *! and repeats(20).  Other options, such as method(ols), are passed on to
 *! nnsreg.  Estimation results that are in memory stay there.
 *!
-*! Example, with the files that net get copies into the current folder:
+*! Example, with this file in the current folder:
 *!
 *!     do choose_order.do
-*!     use texas_education, clear
-*!     choose_order staar_pass spend_pupil, seed(1)
-*!     nnsreg staar_pass spend_pupil, order(`r(order)')
+*!     sysuse nlsw88, clear
+*!     choose_order wage ttl_exp, seed(1)
+*!     nnsreg wage ttl_exp, order(`r(order)')
 *!
 *! An order that is chosen this way depends on the outcome.  Report how it was
 *! chosen, and show the result at the default order as well.

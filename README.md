@@ -125,8 +125,8 @@ Run these from the top folder of the repository. Their tables and graphs go to `
 - `examples/certify_nnsreg.do` checks the command in less than a minute against cases small enough to work by hand, against regression points from the R package NNS, and against `regress` and `mkspline`.
 - `examples/choose_order.do` defines `choose_order`, a program that chooses `order()` by cross-validation, and `choose_knots`, which does the same for the number of knots of a spline. The next three scripts use both.
 - `examples/test_nnsreg.do` has more tests, the three simulated examples, and a simulation study with 100 samples per design. It takes about two hours, nearly all of it for choosing the orders.
-- `examples/robustness.do` checks the confidence intervals, at the default order and at the chosen one. It takes about an hour and a half.
-- `examples/motorcycle_example.do` fits the motorcycle data of the Stata manuals and compares methods by cross-validation. It takes about an hour and a half.
+- `examples/robustness.do` checks the confidence intervals, at the default order and at the chosen one. It takes a little less than two hours.
+- `examples/motorcycle_example.do` fits the motorcycle data of the Stata manuals and compares methods by cross-validation. It takes a little less than two hours.
 - `examples/r_fidelity.R` compares the fit with `NNS.reg()` in the R package NNS.
 - `examples/simulated_data.do` creates the example datasets, `examples/readme_example.do` runs the example above, and `examples/make_sjlogs.do` writes Stata output for LaTeX.
 

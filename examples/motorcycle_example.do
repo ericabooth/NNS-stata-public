@@ -1,4 +1,4 @@
-*! version 2.0.1  23dec2026
+*! version 2.1.0  24dec2026
 *! Real-data illustration: the motorcycle crash-helmet data.
 *!
 *! The data are 133 accelerometer readings against time after impact, first
@@ -8,9 +8,21 @@
 *! milliseconds and then falls and rebounds sharply, and the spread differs a
 *! lot along the curve.
 *!
-*!   1. Fits in the full sample, with the slope of every segment
+*!   1. Fits in the full sample, with the slope of every segment.  The spread of
+*!      the readings changes with time, and the segments have few readings, so
+*!      the standard errors are those of vce(hc3).
 *!   2. Repeated five-fold cross-validation, with folds of readings and with
 *!      folds of times.  Knots are always chosen in the training folds.
+*!
+*! nnsreg is shown at its default order and at the order that five-fold
+*! cross-validation chooses (choose_order.do), and the two splines with a fixed
+*! number of knots and with the number chosen by the same rule.  In part 2, the
+*! orders and the numbers of knots are chosen again inside every training
+*! sample, with the same folds of readings for every method.  npregress chooses
+*! its bandwidth or its number of knots itself.
+*!
+*! It takes about an hour and a half.  With SETSCV = 1 below, it takes about
+*! seven minutes.
 *!
 *! Run it from the top folder of the repository; it needs an internet
 *! connection.  Tables and graphs go to examples/output/, and the fitted values
@@ -28,9 +40,16 @@ which nnsreg
 
 local REPEATS 20
 local SEED    90210
+// sets of folds behind a choice: full sample, and each training sample
+local SETS    100
+global SETSCV 20
+
+// Defines choose_order and choose_knots.
+do "examples/choose_order.do"
 
 // ---------------------------------------------------------------------------
 // Fit one method to the observations with train == 1 and predict for all.
+// The global macro INNER is the seed for the folds behind a choice.
 // ---------------------------------------------------------------------------
 capture program drop fit_train
 program define fit_train
@@ -39,13 +58,22 @@ program define fit_train
         regress accel time if train
         predict double `new', xb
     }
-    else if "`method'" == "cubic5" {
-        // restricted cubic spline, 5 knots at percentiles of the training data
-        mkspline _s = time if train, cubic nknots(5)
+    else if substr("`method'", 1, 5) == "cubic" {
+        // restricted cubic spline: cubic5, or cubiccv for the chosen number of
+        // knots.  mkspline counts every observation when it places the outer
+        // knots, so the others are dropped while it does.
+        local k = substr("`method'", 6, .)
+        if "`k'" == "cv" {
+            choose_knots accel time if train, cubic repeats($SETSCV) seed($INNER)
+            local k = r(knots)
+        }
+        preserve
+        keep if train
+        mkspline _s = time, cubic nknots(`k')
         matrix _k = r(knots)
-        drop _s*
+        restore
         local knots
-        forvalues j = 1/`=colsof(_k)' {
+        forvalues j = 1/`k' {
             local knots `knots' `=_k[1, `j']'
         }
         mkspline _s = time, cubic knots(`knots')
@@ -53,12 +81,22 @@ program define fit_train
         predict double `new', xb
         drop _s*
     }
-    else if "`method'" == "pctile8" {
-        // linear spline, 8 knots at percentiles of the training data
-        _pctile time if train, nquantiles(9)
+    else if substr("`method'", 1, 6) == "pctile" {
+        // linear spline with knots at percentiles of the training data: pctile8,
+        // or pctilecv for the chosen number of knots
+        local k = substr("`method'", 7, .)
+        if "`k'" == "cv" {
+            choose_knots accel time if train, repeats($SETSCV) seed($INNER)
+            local k = r(knots)
+        }
+        local percent
+        forvalues j = 1/`k' {
+            local percent `percent' `=100 * `j' / (`k' + 1)'
+        }
+        centile time if train, centile(`percent')
         local knots
-        forvalues j = 1/8 {
-            local knots `knots' `=r(r`j')'
+        forvalues j = 1/`k' {
+            local knots `knots' `=r(c_`j')'
         }
         local knots : list uniq knots
         local j 0
@@ -88,24 +126,36 @@ program define fit_train
         predict double `new', mean tolerance(100)
     }
     else {
-        // connect3, connect4, ols3, ols4
-        local m = substr("`method'", 1, strlen("`method'") - 1)
-        local o = substr("`method'", -1, 1)
+        // connect3 to connect5, ols3 to ols5, connectcv, olscv
+        local m = cond(substr("`method'", 1, 3) == "ols", "ols", "connect")
+        local o = substr("`method'", strlen("`m'") + 1, .)
+        if "`o'" == "cv" {
+            choose_order accel time if train, method(`m') repeats($SETSCV) ///
+                seed($INNER)
+            local o = r(order)
+        }
         nnsreg accel time if train, method(`m') order(`o') noplot
         predict double `new'
     }
 end
 
-local methods linear cubic5 pctile8 kernel series connect4 ols4 connect3 ols3
+local methods linear cubic5 cubiccv pctile8 pctilecv kernel series ///
+    connect4 connectcv ols4 olscv connect3 connect5 ols3 ols5
 local lab_linear   "Linear regression"
 local lab_cubic5   "Restricted cubic spline, 5 knots"
+local lab_cubiccv  "Restricted cubic spline, chosen number of knots"
 local lab_pctile8  "Linear spline, 8 percentile knots"
+local lab_pctilecv "Linear spline, chosen number of knots"
 local lab_kernel   "npregress kernel"
 local lab_series   "npregress series"
-local lab_connect4 "nnsreg"
-local lab_ols4     "nnsreg, method(ols)"
-local lab_connect3 "nnsreg, order(3)"
-local lab_ols3     "nnsreg, method(ols) order(3)"
+local lab_connect4  "nnsreg"
+local lab_connectcv "nnsreg, chosen order"
+local lab_ols4      "nnsreg, method(ols)"
+local lab_olscv     "nnsreg, method(ols), chosen order"
+foreach o in 3 5 {
+    local lab_connect`o' "nnsreg, order(`o')"
+    local lab_ols`o'     "nnsreg, method(ols) order(`o')"
+}
 
 // ---------------------------------------------------------------------------
 // 1. Fits in the full sample
@@ -114,33 +164,50 @@ webuse motorcycle, clear
 quietly levelsof time
 di as text "Readings: " _N ", distinct times: " r(r)
 
-nnsreg accel time, vce(robust) noplot
+nnsreg accel time, vce(hc3) noplot
 nnsreg, slopeplot graph_opts(name(slopes, replace))
 graph export "`out'/motorcycle_slopes.pdf", replace
 graph export "`out'/motorcycle_slopes.png", replace width(2000)
 
+// the order that cross-validation chooses, and the slopes at that order
+foreach m in connect ols {
+    di _n as text "method(`m')" _c
+    choose_order accel time, method(`m') repeats(`SETS') seed(1)
+    local o_`m'cv = r(order)
+}
+nnsreg accel time, order(`o_connectcv') vce(hc3) noplot
+nnsreg, slopeplot graph_opts(name(slopes_chosen, replace))
+graph export "`out'/motorcycle_slopes_chosen.pdf", replace
+graph export "`out'/motorcycle_slopes_chosen.png", replace width(2000)
+
 quietly {
-    regress accel time
-    predict double f_linear, xb
     npregress kernel accel time
     predict double f_kernel, mean
-    nnsreg accel time, noplot
-    predict double f_connect4
-    nnsreg accel time, method(ols) noplot
-    predict double f_ols4
+    npregress series accel time
+    predict double f_series, mean
+    foreach m in connect ols {
+        nnsreg accel time, method(`m') noplot
+        predict double f_`m'4
+        nnsreg accel time, method(`m') order(`o_`m'cv') noplot
+        predict double f_`m'cv
+    }
 }
 local panels
-foreach m in linear kernel connect4 ols4 {
+foreach m in kernel connect4 connectcv series ols4 olscv {
+    local title "`lab_`m''"
+    if "`m'" == "connectcv" local title "nnsreg, order(`o_`m'')"
+    if "`m'" == "olscv"     local title "nnsreg, method(ols) order(`o_`m'')"
     twoway (scatter accel time, msymbol(Oh) msize(small) mcolor(gs10)) ///
         (line f_`m' time, sort lcolor(black) lpattern(solid) lwidth(medthick)), ///
-        title("`lab_`m''", size(medsmall)) ytitle("") xtitle("") legend(off) ///
+        title("`title'", size(medsmall)) ytitle("") xtitle("") legend(off) ///
         name(g_`m', replace) nodraw
     local panels `panels' g_`m'
 }
-graph combine `panels', cols(2) imargin(small) ///
+graph combine `panels', cols(3) imargin(small) iscale(*1.15) ///
     l1title("Acceleration (g)", size(small)) ///
     b1title("Time after impact (milliseconds)", size(small)) ///
-    xsize(7.5) ysize(6) name(fits, replace)
+    note("nnsreg is at its default, order(4), in the middle and at the order chosen by cross-validation on the right.", ///
+        size(small)) xsize(9) ysize(5.6) name(fits, replace)
 graph export "`out'/motorcycle_fits.pdf", replace
 graph export "`out'/motorcycle_fits.png", replace width(2000)
 
@@ -162,7 +229,7 @@ webuse motorcycle, clear
 quietly summarize time, meanonly
 generate byte ends = time == r(min) | time == r(max)
 tempname cv
-postfile `cv' str8 folds int repeat byte morder str36 method ///
+postfile `cv' str8 folds int repeat byte morder str48 method ///
     double rmse int(predicted heldout) using "`out'/motorcycle_cv.dta", replace
 foreach kind in reading time {
     forvalues r = 1/`REPEATS' {
@@ -182,6 +249,7 @@ foreach kind in reading time {
             forvalues k = 1/5 {
                 capture drop train
                 generate byte train = fold != `k'
+                global INNER = 700000 + 1000 * ("`kind'" == "time") + 10 * `r' + `k'
                 foreach m of local methods {
                     capture drop _new
                     capture fit_train `m' _new

@@ -3,8 +3,9 @@ d nnsreg: Nonlinear Nonparametric Statistics regression for Stata
 d
 d nnsreg fits a connected line through segments of one regressor and lists
 d the range, number of observations, slope, and confidence interval of each
-d segment. It includes predict and three simulated example datasets;
-d net get nnsreg copies the datasets into the current folder.
+d segment. It includes predict, three simulated example datasets, and a
+d program that chooses the order by cross-validation; net get nnsreg
+d copies these files into the current folder.
 d
 d Author: Eric A. Booth, Sr Researcher, Texas 2036
 d Support: eric.a.booth@gmail.com
@@ -18,3 +19,4 @@ f code/nnsreg.sthlp
 f data/texas_education.dta
 f data/texas_water.dta
 f data/clustered_peak_dip.dta
+f examples/choose_order.do

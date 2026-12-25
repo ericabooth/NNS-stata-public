@@ -1,15 +1,27 @@
-*! version 3.0.1  23dec2026
+*! version 3.1.0  24dec2026
 *! Tests, worked examples, and a small simulation study for nnsreg.
 *!
 *!   1. Tests of stored results, predict, the estimation sample, and errors
 *!   2. The three simulated examples: fitted curves, slopes, and other orders
 *!   3. Simulation study: 100 new samples from each of the three designs
 *!
+*! Every comparison shows nnsreg at its default order and at the order that
+*! five-fold cross-validation chooses (choose_order.do).  A linear spline with
+*! knots at percentiles is shown with as many knots as nnsreg has at its
+*! default order and with the number of knots chosen by the same rule and with
+*! the same folds.  npregress chooses its bandwidth or its number of knots
+*! itself, by leaving out one observation at a time.
+*!
+*! Sections 1 and 2 take about ten minutes and section 3 about two hours, nearly
+*! all of it for choosing the orders.  With SETSMC = 1 below, section 3 takes
+*! about a quarter of an hour.
+*!
 *! Run it from the top folder of the repository.  Every table and graph goes
 *! to examples/output/.  Checks that can be worked by hand are in
 *! certify_nnsreg.do.
 clear all
 set more off
+set linesize 90
 // Stata Journal graph scheme, or its older version if Stata does not have it
 capture set scheme stsj
 if _rc set scheme sj
@@ -22,11 +34,17 @@ local out "examples/output"
 which nnsreg
 which nnsreg_p
 
-// Number of samples per design in section 3
+// Number of sets of folds behind the chosen order in section 2.  With one set,
+// the choice can depend on the draw of the folds.
+local SETS = 100
+// Number of samples per design in section 3, and sets of folds per sample
 local MCREPS = 100
+local SETSMC = 20
 
 // Writes the three example datasets and defines nns_simdata.
 do "examples/simulated_data.do"
+// Defines choose_order and choose_knots.
+do "examples/choose_order.do"
 
 // ---------------------------------------------------------------------------
 // Helper programs
@@ -48,11 +66,13 @@ program define calc_metrics, rclass
     return scalar r2 = 1 - `rss' / (r(Var) * (r(N) - 1))
 end
 
-// Fitted values of one method.  The percentile spline has 8 knots, as many as
-// nnsreg places at its default order.
+// Fitted values of one method.  pctile8 is a spline with 8 knots, as many as
+// nnsreg places at its default order.  For pctilecv, connectcv, and olscv, the
+// number of knots or the order is chosen by cross-validation with the given
+// number of sets of folds.
 capture program drop fit_one
-program define fit_one
-    args method new y x
+program define fit_one, rclass
+    args method new y x sets seed
     if "`method'" == "linear" {
         quietly regress `y' `x'
         quietly predict double `new', xb
@@ -61,30 +81,48 @@ program define fit_one
         quietly npregress `method' `y' `x'
         quietly predict double `new', mean
     }
-    else if "`method'" == "pctile" {
-        quietly mkspline _s 9 = `x', pctile
+    else if substr("`method'", 1, 6) == "pctile" {
+        // pctile followed by the number of knots, or pctilecv
+        local k = substr("`method'", 7, .)
+        if "`k'" == "cv" {
+            quietly choose_knots `y' `x', repeats(`sets') seed(`seed')
+            local k = r(knots)
+        }
+        quietly mkspline _s `=`k' + 1' = `x', pctile
         quietly regress `y' _s*
         quietly predict double `new', xb
         drop _s*
+        return scalar knots = `k'
     }
     else {
-        // connect3, connect4, connect5, ols3, ols4, ols5
-        local m = substr("`method'", 1, strlen("`method'") - 1)
-        local o = substr("`method'", -1, 1)
+        // connect3 to connect6, ols3 to ols6, connectcv, olscv
+        local m = cond(substr("`method'", 1, 3) == "ols", "ols", "connect")
+        local o = substr("`method'", strlen("`m'") + 1, .)
+        if "`o'" == "cv" {
+            quietly choose_order `y' `x', method(`m') repeats(`sets') seed(`seed')
+            local o = r(order)
+        }
         quietly nnsreg `y' `x', method(`m') order(`o') noplot
         quietly predict double `new'
+        return scalar order = `o'
     }
 end
 
 local lab_linear   "Linear regression"
 local lab_kernel   "npregress kernel"
 local lab_series   "npregress series"
-local lab_pctile   "Linear spline, 8 percentile knots"
-local lab_connect3 "nnsreg, order(3)"
-local lab_connect4 "nnsreg"
-local lab_ols3     "nnsreg, method(ols) order(3)"
-local lab_ols4     "nnsreg, method(ols)"
-local methods linear kernel series pctile connect4 ols4 connect3 ols3
+local lab_pctile8  "Linear spline, 8 percentile knots"
+local lab_pctilecv "Linear spline, chosen number of knots"
+local lab_connect4  "nnsreg"
+local lab_connectcv "nnsreg, chosen order"
+local lab_ols4      "nnsreg, method(ols)"
+local lab_olscv     "nnsreg, method(ols), chosen order"
+foreach o in 3 5 6 {
+    local lab_connect`o' "nnsreg, order(`o')"
+    local lab_ols`o'     "nnsreg, method(ols) order(`o')"
+}
+local methods linear kernel series pctile8 pctilecv connect4 connectcv ///
+    ols4 olscv connect3 connect5 connect6 ols3 ols5 ols6
 
 local y_education staar_pass
 local x_education spend_pupil
@@ -182,6 +220,39 @@ local k2 : word count `e(knotlist)'
 assert `k2' > `k1'
 di "Section 1 tests passed."
 
+// Draws the slopes of the fit in memory with their intervals, over the slope
+// of the true curve.
+capture program drop slope_panel
+program define slope_panel
+    args design name
+    if "`design'" == "education" local f ///
+        36 * exp(-.8 * (x - 11)) / (1 + exp(-.8 * (x - 11)))^2
+    if "`design'" == "water" local f (x > 35) * (.4 + .02 * (x - 35))
+    if "`design'" == "clustered" local f .18 ///
+        - 20 / 35 * (x - 24) * exp(-((x - 24)^2) / 35) ///
+        + 32 / 18 * (x - 35) * exp(-((x - 35)^2) / 18) ///
+        - 16 / 50 * (x - 58) * exp(-((x - 58)^2) / 50)
+    tempname S
+    matrix `S' = e(segments)
+    local order = e(order)
+    local t = invttail(e(df_r), .025)
+    preserve
+    drop _all
+    quietly svmat double `S', names(s)
+    quietly generate mid = (s1 + s2) / 2
+    quietly generate low = s3 - `t' * s4
+    quietly generate high = s3 + `t' * s4
+    local from = s1[1]
+    local to = s2[_N]
+    twoway (function y = `f', range(`from' `to') n(600) ///
+            lcolor(black) lpattern(solid) lwidth(medthin)) ///
+        (pcspike s3 s1 s3 s2, lcolor(gs7) lpattern(solid) lwidth(vthick)) ///
+        (rcap low high mid, lcolor(gs7) lpattern(solid) lwidth(medthin)), ///
+        title("nnsreg, order(`order')", size(medium)) ///
+        ytitle("") xtitle("") legend(off) name(`name', replace) nodraw
+    restore
+end
+
 // ---------------------------------------------------------------------------
 // 2. The three simulated examples
 //    One sample per design.  The true curve is known, so the RMSE from the
@@ -189,8 +260,8 @@ di "Section 1 tests passed."
 // ---------------------------------------------------------------------------
 di _n "=== Section 2: simulated examples ==="
 tempname single
-postfile `single' str12 design str36 method double(r2 rmse_obs rmse_true) ///
-    using "`out'/single_sample.dta", replace
+postfile `single' str12 design str40 method byte(order knots) ///
+    double(r2 rmse_obs rmse_true) using "`out'/single_sample.dta", replace
 
 foreach d in education water clustered {
     local y `y_`d''
@@ -200,53 +271,95 @@ foreach d in education water clustered {
     di _n "--- `n_`d'' ---"
     nnsreg `y' `x', noplot
 
+    // the order that cross-validation chooses for each method
+    foreach m in connect ols {
+        di _n as text "method(`m')" _c
+        choose_order `y' `x', method(`m') repeats(`SETS') seed(1)
+        local chosen_`m' = r(order)
+    }
+    di _n as text "Linear spline with knots at percentiles" _c
+    choose_knots `y' `x', repeats(`SETS') seed(1)
+    local chosen_knots = r(knots)
+
     foreach m of local methods {
-        fit_one `m' f_`m' `y' `x'
+        local fit `m'
+        if "`m'" == "connectcv" local fit connect`chosen_connect'
+        if "`m'" == "olscv"     local fit ols`chosen_ols'
+        if "`m'" == "pctilecv"  local fit pctile`chosen_knots'
+        fit_one `fit' f_`m' `y' `x'
+        local o_`m' = r(order)
+        local k = r(knots)
         calc_metrics f_`m' `y' `t'
         local r_`m' : di %5.2f r(rmse_true)
-        post `single' ("`d'") ("`lab_`m''") (r(r2)) (r(rmse_obs)) (r(rmse_true))
+        post `single' ("`d'") ("`lab_`m''") (`o_`m'') (`k') (r(r2)) ///
+            (r(rmse_obs)) (r(rmse_true))
     }
-    fit_one connect5 f_connect5 `y' `x'
 
     // fitted curves, one method per panel
     local panels
-    foreach m in linear kernel connect4 ols4 {
+    foreach m in kernel connect4 connectcv series ols4 olscv {
+        local title "`lab_`m''"
+        if "`m'" == "connectcv" local title "nnsreg, order(`o_`m'')"
+        if "`m'" == "olscv"     local title "nnsreg, method(ols) order(`o_`m'')"
         twoway (scatter `y' `x', msymbol(Oh) msize(tiny) mcolor(gs11)) ///
             (line f_`m' `x', sort lcolor(gs9) lpattern(solid) lwidth(vthick)) ///
             (line `t' `x', sort lcolor(black) lpattern(solid) lwidth(medthin)), ///
-            title("`lab_`m''", size(medsmall)) ///
+            title("`title'", size(medsmall)) ///
             subtitle("RMSE from the true curve: `=strtrim("`r_`m''")'", size(small)) ///
             ytitle("") xtitle("") legend(off) name(g_`m', replace) nodraw
         local panels `panels' g_`m'
     }
-    graph combine `panels', cols(2) imargin(small) ///
+    graph combine `panels', cols(3) imargin(small) iscale(*1.15) ///
         l1title("`: variable label `y''", size(small)) ///
         b1title("`: variable label `x''", size(small)) ///
-        note("Dots: simulated observations.  Thin black line: true curve.  Thick gray line: fitted values.", ///
-            size(vsmall)) xsize(7.5) ysize(6) name(fits_`d', replace)
+        note("Dots: simulated observations.  Thin black line: true curve.  Thick gray line: fitted values." ///
+            "nnsreg is at its default, order(4), in the middle and at the order chosen by cross-validation on the right.", ///
+            size(small)) xsize(9) ysize(5.6) name(fits_`d', replace)
     graph export "`out'/`d'_fits.pdf", replace
     graph export "`out'/`d'_fits.png", replace width(2000)
 
-    // slope of every segment
-    quietly nnsreg `y' `x', slopeplot
+    // slope of every segment at the default and at the chosen order, with the
+    // slope of the true curve
+    local panels
+    foreach o of numlist 4 `chosen_connect' {
+        if `o' == 4 & "`panels'" != "" continue, break
+        quietly nnsreg `y' `x', order(`o') noplot
+        slope_panel `d' s_`o'
+        local panels `panels' s_`o'
+    }
+    local one = "`panels'" == "s_4"
+    local which "Left: the default, order(4).  Right: the order chosen by cross-validation."
+    if `one' local which "Cross-validation chooses the default, order(4)."
+    graph combine `panels', cols(2) imargin(small) ycommon ///
+        iscale(`=cond(`one', "*.8", "*1.3")') ///
+        l1title("Change in `y' per unit of `x'", size(small)) ///
+        b1title("`: variable label `x''", size(small)) ///
+        note("Thick bars: slope of each segment, with 95% confidence intervals.  Thin line: slope of the true curve." ///
+            "`which'", size(`=cond(`one', "vsmall", "small")')) ///
+        xsize(`=cond(`one', 5, 7.5)') ysize(4) name(slopes_`d', replace)
     graph export "`out'/`d'_slopes.pdf", replace
     graph export "`out'/`d'_slopes.png", replace width(2000)
 
-    // other orders, one per panel
+    // orders 3 to 6, one per panel
     local panels
-    forvalues o = 3/5 {
-        twoway (scatter `y' `x', msymbol(Oh) msize(tiny) mcolor(gs11)) ///
-            (line f_connect`o' `x', sort lcolor(gs9) lpattern(solid) lwidth(vthick)) ///
-            (line `t' `x', sort lcolor(black) lpattern(solid) lwidth(medthin)), ///
-            title("order(`o')", size(medium)) ytitle("") xtitle("") ///
-            legend(off) name(o_`o', replace) nodraw
-        local panels `panels' o_`o'
+    foreach m in connect ols {
+        forvalues o = 3/6 {
+            twoway (scatter `y' `x', msymbol(Oh) msize(tiny) mcolor(gs11)) ///
+                (line f_`m'`o' `x', sort lcolor(gs9) lpattern(solid) lwidth(vthick)) ///
+                (line `t' `x', sort lcolor(black) lpattern(solid) lwidth(medthin)), ///
+                title("`m', order(`o')", size(medium)) ///
+                subtitle("`=strtrim("`r_`m'`o''")'", size(medsmall)) ///
+                ytitle("") xtitle("") xlabel(#4) legend(off) ///
+                name(o_`m'`o', replace) nodraw
+            local panels `panels' o_`m'`o'
+        }
     }
-    graph combine `panels', cols(3) imargin(small) ///
+    graph combine `panels', cols(4) imargin(small) iscale(*1.25) ///
         l1title("`: variable label `y''", size(small)) ///
         b1title("`: variable label `x''", size(small)) ///
-        note("Thin black line: true curve.  Thick gray line: nnsreg, default method.", ///
-            size(vsmall)) xsize(9) ysize(3.6) name(orders_`d', replace)
+        note("Upper row: method(connect).  Lower row: method(ols).  Numbers: RMSE from the true curve." ///
+            "Thin black line: true curve.  Thick gray line: fitted values.", ///
+            size(small)) xsize(9) ysize(5.4) name(orders_`d', replace)
     graph export "`out'/`d'_orders.pdf", replace
     graph export "`out'/`d'_orders.png", replace width(2000)
 
@@ -269,24 +382,30 @@ postclose `single'
 use "examples/texas_water.dta", clear
 quietly nnsreg water_loss pipe_age, knotlines ///
     graph_opts(xline(35, lcolor(black) lwidth(medthick)) ///
+    xlabel(0(10)80) xmtick(0(5)80) ///
     note("Dashed lines: knots.  Solid line: the age at which the true slope changes."))
 graph export "`out'/water_knots.pdf", replace
 graph export "`out'/water_knots.png", replace width(2000)
 
 use "`out'/single_sample.dta", clear
 format r2 rmse_obs rmse_true %6.3f
-list, sepby(design) noobs
+generate int row = _n
+by design (row), sort: list method order knots r2 rmse_obs rmse_true, ///
+    noobs separator(0) abbreviate(9)
+sort row
+drop row
 export delimited using "`out'/single_sample.csv", replace
 
 // ---------------------------------------------------------------------------
 // 3. Simulation study
 //    One sample can favor any method by chance.  Each design is drawn again
 //    `MCREPS' times, with new values of the regressor and new errors.  The
-//    seed is 10000 + 3*(sample - 1) + number of the design.
+//    seed is 10000 + 3*(sample - 1) + number of the design, and the seed for
+//    the folds is 500000 + sample.
 // ---------------------------------------------------------------------------
 di _n "=== Section 3: simulation study, `MCREPS' samples per design ==="
 tempname mc
-postfile `mc' str12 design int sample str10 mcode byte morder ///
+postfile `mc' str12 design int sample str10 mcode byte(morder order knots) ///
     double(rmse_obs rmse_true) using "`out'/simulation.dta", replace
 local failures 0
 forvalues r = 1/`MCREPS' {
@@ -297,14 +416,17 @@ forvalues r = 1/`MCREPS' {
         local j 0
         foreach m of local methods {
             local ++j
-            capture fit_one `m' f_`m' `y_`d'' `x_`d''
+            capture fit_one `m' f_`m' `y_`d'' `x_`d'' `SETSMC' `=500000 + `r''
             if _rc {
                 local ++failures
-                post `mc' ("`d'") (`r') ("`m'") (`j') (.) (.)
+                post `mc' ("`d'") (`r') ("`m'") (`j') (.) (.) (.) (.)
                 continue
             }
+            local o = r(order)
+            local k = r(knots)
             calc_metrics f_`m' `y_`d'' `t_`d''
-            post `mc' ("`d'") (`r') ("`m'") (`j') (r(rmse_obs)) (r(rmse_true))
+            post `mc' ("`d'") (`r') ("`m'") (`j') (`o') (`k') (r(rmse_obs)) ///
+                (r(rmse_true))
         }
     }
     if mod(`r', 10) == 0 di as text "  sample `r' of `MCREPS'"
@@ -314,34 +436,70 @@ di "Fits that stopped with an error: `failures'"
 assert `failures' == 0
 
 use "`out'/simulation.dta", clear
-generate str36 method = ""
+generate str40 method = ""
 foreach m of local methods {
     quietly replace method = "`lab_`m''" if mcode == "`m'"
 }
+// orders and numbers of knots that cross-validation chose, in number of samples
+di _n as text "Chosen order, nnsreg:"
+tabulate order design if mcode == "connectcv"
+di _n as text "Chosen order, nnsreg, method(ols):"
+tabulate order design if mcode == "olscv"
+di _n as text "Chosen number of percentile knots, linear spline:"
+tabulate knots design if mcode == "pctilecv"
 preserve
-collapse (mean) mean_rmse_true = rmse_true (sd) sd_rmse_true = rmse_true ///
-    (mean) mean_rmse_obs = rmse_obs (count) samples = rmse_true, ///
-    by(design morder method)
-sort design morder
-format mean_rmse_true sd_rmse_true mean_rmse_obs %6.3f
-list design method mean_rmse_true sd_rmse_true samples, sepby(design) noobs
-export delimited design method mean_rmse_true sd_rmse_true mean_rmse_obs ///
-    samples using "`out'/simulation.csv", replace
+keep if inlist(mcode, "connectcv", "olscv", "pctilecv")
+contract design method order knots, freq(samples)
+export delimited using "`out'/simulation_chosen.csv", replace
 restore
 
-// Linear regression is left out of the graph: its RMSE is several times larger.
-drop if mcode == "linear"
+// In every sample, each method is compared with the kernel: the mean paired
+// difference in RMSE with its simulation standard error, and the number of
+// samples in which the method is closer to the true curve.
+bysort design sample: egen double kernel = total(cond(mcode == "kernel", rmse_true, .))
+generate double diff = rmse_true - kernel if mcode != "kernel"
+generate byte closer = diff < 0 if mcode != "kernel"
+preserve
+collapse (mean) mean = rmse_true (sd) sd = rmse_true (mean) diff ///
+    (semean) se_diff = diff (sum) closer (mean) mean_rmse_obs = rmse_obs ///
+    (count) samples = rmse_true, by(design morder method)
+quietly replace closer = . if method == "`lab_kernel'"
+sort design morder
+format mean sd diff se_diff %6.3f
+di as text "diff, se_diff: mean difference from the kernel and its standard error"
+di as text "closer: number of the `MCREPS' samples in which a method is closer than the kernel"
+by design: list method mean sd diff se_diff closer, noobs separator(0)
+rename (mean sd diff se_diff closer) (mean_rmse_true sd_rmse_true ///
+    diff_from_kernel se_diff closer_than_kernel)
+export delimited design method mean_rmse_true sd_rmse_true diff_from_kernel ///
+    se_diff closer_than_kernel mean_rmse_obs samples ///
+    using "`out'/simulation.csv", replace
+restore
+
+// The graph shows nnsreg at the default and at the chosen order.  Linear
+// regression is left out: its RMSE is several times larger.
+keep if inrange(morder, 2, 9)
 generate byte which = morder - 1
-label define which 1 "kernel" 2 "series" 3 "percentile spline" 4 "nnsreg" ///
-    5 "nnsreg, ols" 6 "nnsreg, order(3)" 7 "nnsreg, ols order(3)"
+label define which 1 "kernel" 2 "series" 3 "spline, 8 knots" ///
+    4 "spline, chosen knots" 5 "nnsreg" 6 "nnsreg, chosen order" ///
+    7 "nnsreg, ols" 8 "nnsreg, ols, chosen order"
 label values which which
-generate byte dnum = cond(design == "education", 1, cond(design == "water", 2, 3))
-label define dnum 1 "`n_education'" 2 "`n_water'" 3 "`n_clustered'"
-label values dnum dnum
-graph hbox rmse_true, over(which, label(labsize(small))) ///
-    by(dnum, xrescale cols(3) note("")) ///
-    ytitle("RMSE from the true curve", size(small)) ///
-    xsize(9) ysize(4) name(simulation, replace)
+local labels "label(labsize(medsmall))"
+local width 62
+foreach d in education water clustered {
+    graph hbox rmse_true if design == "`d'", over(which, `labels') ///
+        box(1, fcolor(gs13) lcolor(black)) medtype(line) ///
+        medline(lcolor(black) lwidth(medthick)) ///
+        marker(1, msymbol(Oh) msize(small) mcolor(black)) ///
+        title("`=proper("`d'")'", size(medium)) ytitle("") ///
+        ylabel(#4, labsize(medsmall)) fxsize(`width') ///
+        name(sim_`d', replace) nodraw
+    local labels "label(nolabels)"
+    local width 38
+}
+graph combine sim_education sim_water sim_clustered, cols(3) ///
+    b1title("RMSE from the true curve", size(small)) ///
+    xsize(8) ysize(4.2) name(simulation, replace)
 graph export "`out'/simulation.pdf", replace
 graph export "`out'/simulation.png", replace width(2400)
 

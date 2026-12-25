@@ -1,0 +1,61 @@
+design,order,knots,method,samples
+clustered,,9,"Linear spline, chosen number of knots",1
+clustered,,11,"Linear spline, chosen number of knots",1
+clustered,,13,"Linear spline, chosen number of knots",1
+clustered,,14,"Linear spline, chosen number of knots",5
+clustered,,15,"Linear spline, chosen number of knots",3
+clustered,,16,"Linear spline, chosen number of knots",9
+clustered,,17,"Linear spline, chosen number of knots",5
+clustered,,18,"Linear spline, chosen number of knots",6
+clustered,,19,"Linear spline, chosen number of knots",7
+clustered,,20,"Linear spline, chosen number of knots",7
+clustered,,21,"Linear spline, chosen number of knots",5
+clustered,,22,"Linear spline, chosen number of knots",4
+clustered,,23,"Linear spline, chosen number of knots",8
+clustered,,24,"Linear spline, chosen number of knots",4
+clustered,,25,"Linear spline, chosen number of knots",5
+clustered,,26,"Linear spline, chosen number of knots",7
+clustered,,27,"Linear spline, chosen number of knots",3
+clustered,,28,"Linear spline, chosen number of knots",2
+clustered,,29,"Linear spline, chosen number of knots",4
+clustered,,30,"Linear spline, chosen number of knots",2
+clustered,,32,"Linear spline, chosen number of knots",2
+clustered,,33,"Linear spline, chosen number of knots",2
+clustered,,34,"Linear spline, chosen number of knots",3
+clustered,,35,"Linear spline, chosen number of knots",2
+clustered,,36,"Linear spline, chosen number of knots",1
+clustered,,38,"Linear spline, chosen number of knots",1
+clustered,6,,"nnsreg, chosen order",94
+clustered,7,,"nnsreg, chosen order",6
+clustered,5,,"nnsreg, method(ols), chosen order",90
+clustered,6,,"nnsreg, method(ols), chosen order",9
+clustered,7,,"nnsreg, method(ols), chosen order",1
+education,,3,"Linear spline, chosen number of knots",12
+education,,4,"Linear spline, chosen number of knots",11
+education,,5,"Linear spline, chosen number of knots",28
+education,,6,"Linear spline, chosen number of knots",25
+education,,7,"Linear spline, chosen number of knots",7
+education,,8,"Linear spline, chosen number of knots",6
+education,,9,"Linear spline, chosen number of knots",3
+education,,10,"Linear spline, chosen number of knots",2
+education,,11,"Linear spline, chosen number of knots",2
+education,,12,"Linear spline, chosen number of knots",3
+education,,13,"Linear spline, chosen number of knots",1
+education,4,,"nnsreg, chosen order",66
+education,5,,"nnsreg, chosen order",34
+education,3,,"nnsreg, method(ols), chosen order",1
+education,4,,"nnsreg, method(ols), chosen order",95
+education,5,,"nnsreg, method(ols), chosen order",4
+water,,3,"Linear spline, chosen number of knots",25
+water,,4,"Linear spline, chosen number of knots",30
+water,,5,"Linear spline, chosen number of knots",25
+water,,6,"Linear spline, chosen number of knots",10
+water,,7,"Linear spline, chosen number of knots",4
+water,,8,"Linear spline, chosen number of knots",4
+water,,9,"Linear spline, chosen number of knots",1
+water,,11,"Linear spline, chosen number of knots",1
+water,4,,"nnsreg, chosen order",85
+water,5,,"nnsreg, chosen order",15
+water,3,,"nnsreg, method(ols), chosen order",30
+water,4,,"nnsreg, method(ols), chosen order",69
+water,5,,"nnsreg, method(ols), chosen order",1

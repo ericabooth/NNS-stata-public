@@ -1,6 +1,6 @@
 # nnsreg
 
-`nnsreg` is a Stata command for one outcome and one regressor. It divides the range of the regressor into segments and fits a connected line through them. With the option `slopes`, it lists the range, the number of observations, the slope, and a confidence interval for each segment. The method is univariate Nonlinear Nonparametric Statistics (NNS) regression: the data are split repeatedly at group means, and the line joins the averages of the groups.
+`nnsreg` is a Stata command for one outcome and one regressor. It divides the range of the regressor into segments, fits a connected line through them, and lists the range, the number of observations, the slope, and a confidence interval for each segment. The method is univariate Nonlinear Nonparametric Statistics (NNS) regression: the data are split repeatedly at group means, and the line joins the averages of the groups.
 
 ## When To Use It
 
@@ -18,7 +18,7 @@ From Stata:
 net install nnsreg, from("https://raw.githubusercontent.com/ericabooth/NNS-stata-public/main/github") replace
 ```
 
-This copies the three small datasets that the help file uses (`texas_education.dta`, `texas_water.dta`, `clustered_peak_dip.dta`) into the current folder:
+This copies three small simulated datasets (`texas_education.dta`, which the examples in the help file use, `texas_water.dta`, and `clustered_peak_dip.dta`) into the current folder:
 
 ```stata
 net get nnsreg, from("https://raw.githubusercontent.com/ericabooth/NNS-stata-public/main/github") replace
@@ -32,14 +32,15 @@ Diastolic blood pressure by age, from a dataset on the Stata website:
 
 ```stata
 webuse nhanes2, clear
-nnsreg bpdiast age, vce(robust) slopes basis(age_)
+nnsreg bpdiast age, vce(robust) basis(age_)
 ```
 
-Below the coefficients, the output has this table:
+The output is this table, below a few lines that describe the fit:
 
 ```text
 Slope of each segment, taking the knots as given
 ------------------------------------------------------------------------------
+                                                    Robust
 Segment         Range of age       n      Slope  Std. err.    [95% conf. int.]
 ------------------------------------------------------------------------------
     1         20 to    22.38     776   .2980245   .2475322  -.187186   .783235
@@ -60,52 +61,54 @@ In this sample, diastolic pressure is higher by .3 to .4 mm Hg per year of age u
 
 ![Slope of diastolic blood pressure in each age segment, with 95% confidence intervals](../examples/output/readme_slopes.png)
 
-`basis(age_)` saved one variable per segment. In another regression, the coefficient of each variable is the slope of its segment. Here they are the slopes after adjustment for sex, body mass index, and race, with the survey design taken into account:
+`basis(age_)` saved one variable per segment. In another regression, the coefficient of each variable is the slope of its segment. Here they are the slopes after adjustment for sex, body mass index, and race, with the survey design taken into account. The last command compares the second slope with the first:
 
 ```stata
 svy: regress bpdiast age_* i.sex bmi i.race
-lincom age_2 - age_1        // second slope less the first
+lincom age_2 - age_1
 ```
+
+Such a regression uses least squares, so without covariates and survey weights it gives the slopes of `method(ols)`, not those of the default table.
 
 ## Syntax
 
 ```stata
 nnsreg depvar indepvar [if] [in] [, order(#) noise(mean|median) ///
     method(connect|ols) partition(xonly|xy) minobs(#) level(#) ///
-    vce(robust | cluster clustvar | hc3 | hc3 clustvar) slopes fitted ///
-    noheader notable noplot slopeplot knotlines tx2036style ///
-    graph_opts(string) ///
+    vce(robust | cluster clustvar | hc3 | hc3 clustvar) fitted ///
+    coefficients noheader notable slopes noplot slopeplot knotlines ///
+    tx2036style graph_opts(string) ///
     generate(newvar) basis(stub)]
 ```
 
-- `order(#)` sets how many levels the partition has. The default, `order(4)`, gives up to nine segments; `order(3)` gives up to five.
-- `method(connect)`, the default, joins the group averages. `method(ols)` fits the same segments by least squares; it is the better choice when the regressor has an extreme value.
+- `order(#)` sets how many levels the partition has. The default, `order(4)`, gives up to nine segments; `order(3)` gives up to five. With a weak relationship (an R-squared of about .25 or less) in a small sample (up to about 250 observations), `order(3)` is often closer to the underlying curve. Its intervals for the slopes are usually less than half as wide. If you expect a peak or dip no wider than about two segments of the default fit, use `order(5)` or `order(6)`.
+- `method(connect)`, the default, joins the group averages. `method(ols)` fits the same segments by least squares; it is the better choice when the regressor has an extreme value. Which method is closer to the underlying curve depends on what you report. For slopes, with `order(3)` or higher, it is usually `method(connect)`, which also has the smaller standard errors. For fitted values, it is usually `method(ols)` with `order(3)` or lower, and at any order up to 5 if the curve has a sharp peak or dip. On a smooth curve at the default `order(4)`, the two are about equally close in samples of a few hundred observations; with 1,000 or more, `method(ols)` is usually closer if the curve bends clearly. On a smooth curve with `order(5)` or higher, it is usually `method(connect)`, except in samples of many thousands. Near the two ends of the range, among the outer 5 percent of the observations on each side, the fitted values of `method(ols)` are usually closer with `order(3)` and `order(4)`, and the two are about level at higher orders.
 - `partition(xonly)`, the default, splits on the regressor alone, so the knots do not depend on the outcome. For one regressor, the R package NNS normally does the same in `NNS.reg()`. `partition(xy)` also splits on the outcome; it places more knots, but they depend on the outcome.
 - `noise(mean)`, the default, uses means to split the groups and to form the points. `noise(median)` uses medians.
 - `minobs(#)` splits only groups with more than `#` observations (default 8).
-- `vce()` gives robust or cluster-robust standard errors. `hc3` and `hc3 clustvar` are for small samples and few clusters.
-- `slopes` lists the slope of every segment, `fitted` lists the fitted value at the ends of every segment, and `slopeplot` graphs the slopes. `noheader` and `notable` leave out the lines above the coefficient table and the table itself, so `nnsreg, slopes noheader notable` prints only the segments.
-- `basis(stub)` saves one variable per segment for use in another command, and `generate(newvar)` saves the fitted values.
+- `vce()` gives robust standard errors, or cluster-robust ones, which also allow observations in the same cluster to be correlated. `hc3` and `hc3 clustvar` are for small samples and few clusters.
+- `fitted` also lists the fitted value at the ends of every segment, and `coefficients` also lists the coefficients of the spline. `slopeplot` graphs the slopes. `noheader` and `notable` leave out the lines above the table and the table itself, so `nnsreg, fitted noheader notable` prints only the fitted values. `slopes` shows the table of segments even with `notable`.
+- `basis(stub)` saves one variable per segment for use in another command, and `generate(newvar)` saves the fitted values. With `partition(xy)`, the data cannot always tell the slopes on the two sides of a knot apart; a note then lists the variables to add up first.
 - `knotlines` marks the knots on the graph, and `graph_opts()` passes options to it. `tx2036style` draws the graph in the Texas 2036 house colors; it is off by default.
 
 After a fit, `predict` gives fitted values, residuals, and the standard error of the fitted values, and `nnsreg` without arguments shows the results again:
 
 ```stata
 use texas_education, clear
-nnsreg staar_pass spend_pupil, method(ols) slopes
+nnsreg staar_pass spend_pupil, method(ols)
 predict yhat
 predict resid, residuals
 predict se_yhat, stdp
 nnsreg, fitted
 ```
 
-The first coefficient in the output is the slope of the first segment, and the coefficients `knot1`, `knot2`, and so on are changes in slope. The help file (`help nnsreg`) describes every step of the method.
+`nnsreg, coefficients` lists the coefficients of the spline: the first is the slope of the first segment, and `knot1`, `knot2`, and so on are changes in slope. The help file (`help nnsreg`) describes every step of the method.
 
 ## Reading The Results
 
-- An interval describes the slope at the reported knots: the slope of the line between two neighboring group averages, or with `method(ols)`, the slope of the best line with those knots. It does not cover choosing the order after looking at several fits, or singling out the steepest segment.
-- Knots are group means, not estimated thresholds.
-- Check the number of observations in a segment before you report its slope. In small samples, or with few clusters, use `vce(hc3)` or `vce(hc3 clustvar)`.
+- An interval describes the slope at the reported knots: the slope of the line between the expected values of two neighboring group averages (in the first and last segments, of the end point and the nearest group average), or with `method(ols)`, the slope of the best line with those knots. Each interval stands alone, so choose the order before you look at the slopes, and use a stricter level when you test several of them.
+- Knots are group means (or medians, with `noise(median)`), not estimated thresholds.
+- With fewer than 50 observations in the first or last segment, or with few clusters, use `vce(hc3)` or `vce(hc3 clustvar)`.
 - The fit is descriptive. A bend in the line supports a causal claim only with a research design that does.
 
 The scripts, the simulated examples, and the list of changes are described in the [main README](../README.md).

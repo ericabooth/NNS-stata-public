@@ -1,10 +1,11 @@
-*! version 1.2.2  23dec2026  Eric A. Booth, Sr Researcher, Texas 2036
-*! certify_nnsreg.do: checks for nnsreg that can be verified by hand
+*! version 1.3.0  23dec2026  Eric A. Booth, Sr Researcher, Texas 2036
+*! certify_nnsreg.do: checks nnsreg against cases worked by hand, the R package
+*! NNS, regress, and mkspline
 *!
 *! Run from the folder that holds the repository (or with nnsreg installed):
 *!     do examples/certify_nnsreg.do
 *! Every check is an -assert-; the script stops at the first one that fails.
-*! It takes a few seconds and needs no internet connection.
+*! It takes less than a minute and needs no internet connection.
 clear all
 set more off
 set varabbrev off
@@ -17,8 +18,8 @@ tempname fh
 file open `fh' using `"`r(fn)'"', read text
 file read `fh' line
 file close `fh'
-if !strpos(`"`macval(line)'"', "version 1.5.0") {
-    di as error `"these checks are for version 1.5.0 of nnsreg, but Stata found another version in `r(fn)'"'
+if !strpos(`"`macval(line)'"', "version 1.6.0") {
+    di as error `"these checks are for version 1.6.0 of nnsreg, but Stata found another version in `r(fn)'"'
     exit 9
 }
 
@@ -177,7 +178,55 @@ foreach part in xy xonly {
         assert mreldif(e(b), b0) < 1e-9
     }
 }
+* an observation at a knot counts in the segment that begins there, also when
+* the knot is the mean of equal decimal values and so differs from them by
+* rounding.  Ten of the 200 observations are at each multiple of .1.
+preserve
+clear
+set obs 200
+gen double x = .1 * (1 + mod(_n, 20))
+gen double y = mod(7 * _n, 11) + x^2
+foreach q in 3 4 5 {
+    quietly nnsreg y x, order(`q') minobs(2) noplot
+    matrix S = e(segments)
+    forvalues s = 1/`=rowsof(S)' {
+        local last = `s' == rowsof(S)
+        quietly count if x > S[`s', 1] - 1e-9 & (x < S[`s', 2] - 1e-9 | `last')
+        assert r(N) == S[`s', 5]
+    }
+}
+* values of x that differ only by rounding error count as equal: the same data
+* with a third of the values moved by one or two units in the last binary digit
+* give the same curve, standard errors, and numbers of observations
+gen double z = cond(mod(_n, 3) == 1, x * (1 + epsdouble()), x)
+quietly count if z != x
+assert r(N) > 50 & reldif(z, x) < 1e-15
+foreach n in 200 40 25 {
+    quietly keep in 1/`n'
+    forvalues q = 2/5 {
+        foreach how in "connect) partition(xonly" "connect) noise(median" "connect) partition(xy" ols {
+            quietly nnsreg y x, order(`q') method(`how') noplot
+            matrix S = e(segments)
+            quietly predict double fx
+            quietly nnsreg y z, order(`q') method(`how') noplot
+            matrix T = e(segments)
+            quietly predict double fz
+            assert reldif(fx, fz) < 1e-9
+            assert mreldif(S, T) < 1e-7
+            drop fx fz
+        }
+    }
+}
+* two values and copies of them that differ in the last digit are two values
+quietly replace x = cond(_n > 12, 2.3, .1)
+quietly replace z = cond(mod(_n, 3) == 1, x * (1 + epsdouble()), x)
+foreach v in x z {
+    capture nnsreg y `v', noplot
+    assert _rc == 198
+}
+restore
 * no segment of zero width
+quietly nnsreg y x, partition(xonly) noplot
 matrix S = e(segments)
 forvalues s = 1/`=rowsof(S)' {
     assert S[`s', 2] - S[`s', 1] > 1e-6
@@ -251,6 +300,28 @@ local m = rowsof(S)
 fitpoints
 matrix P = r(P)
 assert reldif(f, P[`m' + 1, 2] + 2 * S[`m', 3]) < 1e-6
+restore
+* with varabbrev on, the regressor is also found under a longer name
+preserve
+quietly predict double f0
+rename x xlonger
+set varabbrev on
+capture predict double f2
+local rc = _rc
+set varabbrev off
+assert `rc' == 0 & f2 == f0
+capture predict double f3
+assert _rc == 111
+restore
+* a value that differs from the largest x only by rounding is not out of range
+tempfile lg
+preserve
+quietly replace x = x * (1 + epsdouble())
+quietly log using `"`lg'"', text replace name(chk)
+predict double f2
+quietly log close chk
+mata: t = cat(st_local("lg")); st_local("hit", strofreal(any(strpos(t, J(rows(t), 1, "outside")))))
+assert `hit' == 0
 restore
 tempfile lg
 forvalues s = 1/20 {
@@ -369,6 +440,12 @@ capture nnsreg y x, noplot basis(s_)
 assert _rc == 110 & e(cmd) == "regress"
 capture nnsreg y x, noplot basis(q) generate(q2)
 assert _rc == 110 & e(cmd) == "regress"
+foreach g in _b _n _all if float str5 {
+    capture nnsreg y x, noplot generate(`g')
+    assert _rc == 198 & e(cmd) == "regress"
+}
+capture nnsreg y x, noplot basis(str)
+assert _rc == 198 & e(cmd) == "regress"
 capture confirm variable q1
 assert _rc != 0
 
@@ -591,13 +668,27 @@ assert "`e(prefix)'" == "bootstrap"
 nnsreg, slopes
 estat bootstrap
 
-* after a prefix the slopes table uses the covariance matrix of the prefix
+* after a prefix, the table of slopes shows the standard errors of the prefix, not
+* those of the original fit
 quietly jackknife _b if _n <= 60: nnsreg y x, order(2) noplot
-nnsreg, slopes
 matrix S = e(segments)
-matrix V = e(V)
 quietly lincom x + knot1
 assert reldif(r(se), S[2, 4]) > 1e-4
+local want = strtrim("`: display %9.0g r(se)'")
+tempfile lg
+log using `"`lg'"', text replace name(chk)
+nnsreg, slopes noheader
+quietly log close chk
+tempname fh
+local found = 0
+file open `fh' using `"`lg'"', read text
+file read `fh' line
+while r(eof) == 0 {
+    if word(`"`macval(line)'"', 1) == "2" & strpos(`"`macval(line)'"', " `want' ") local ++found
+    file read `fh' line
+}
+file close `fh'
+assert `found' == 1
 
 * a call that stops with an error leaves earlier results alone
 quietly nnsreg y x, order(2) noplot
@@ -661,14 +752,15 @@ foreach m in connect ols {
 }
 restore
 
-* noheader and notable leave out parts of the output and change no result
+* the output is the table of segments; coefficients and fitted add tables,
+* noheader and notable leave out parts, and none of them changes a result
 quietly nnsreg y x, method(ols) noplot
 matrix b0 = e(b)
-foreach opts in "" "noheader" "notable" "noheader notable" {
+foreach opts in "" "noheader" "notable" "noheader notable" "coefficients" "coef noheader notable" {
     tempfile lg
     quietly log using `"`lg'"', text replace name(chk)
-    nnsreg y x, method(ols) noplot slopes `opts'
-    nnsreg, fitted `opts'
+    nnsreg y x, method(ols) noplot `opts'
+    nnsreg, slopes fitted `opts'
     quietly log close chk
     assert mreldif(e(b), b0) == 0
     local head = 0
@@ -686,8 +778,51 @@ foreach opts in "" "noheader" "notable" "noheader notable" {
     }
     file close fh
     assert `head' == 2 * (strpos("`opts'", "noheader") == 0)
-    assert `coef' == 2 * (strpos("`opts'", "notable") == 0)
-    assert `segm' == 1 & `fitt' == 1
+    assert `coef' == 2 * (strpos("`opts'", "coef") > 0)
+    assert `segm' == 1 + (strpos("`opts'", "notable") == 0)
+    assert `fitt' == 1
+}
+
+* the tables say which standard errors they show, and a note appears when
+* robust standard errors meet a thin first or last range
+foreach v in "" "vce(robust)" "vce(hc3)" "vce(cluster id)" "vce(hc3 id)" {
+    tempfile lg
+    quietly log using `"`lg'"', text replace name(chk)
+    nnsreg y x, fitted noheader noplot `v'
+    quietly log close chk
+    local rob = 0
+    local hc3 = 0
+    local clu = 0
+    local thin = 0
+    file open fh using `"`lg'"', read text
+    file read fh line
+    while r(eof) == 0 {
+        if strtrim(`"`macval(line)'"') == "Robust" local ++rob
+        if strtrim(`"`macval(line)'"') == "Robust HC3" local ++hc3
+        if strpos(`"`macval(line)'"', "(Std. err. adjusted for 25 clusters in id)") local ++clu
+        if strpos(`"`macval(line)'"', "robust intervals tend to be too narrow") local ++thin
+        file read fh line
+    }
+    file close fh
+    assert `rob' == 2 * inlist("`v'", "vce(robust)", "vce(cluster id)")
+    assert `hc3' == 2 * (strpos("`v'", "hc3") > 0)
+    assert `clu' == 2 * (strpos("`v'", "id)") > 0)
+    matrix S = e(segments)
+    assert `thin' == ("`v'" == "vce(robust)" & min(S[1, 5], S[rowsof(S), 5]) < 50)
+}
+
+* vce() leaves the other options as they were, a blank inside the parentheses
+* makes no difference, and the choices appear in e()
+foreach m in connect ols {
+    foreach n in mean median {
+        foreach v in "" "vce(robust )" "vce( hc3)" "vce(cluster id )" "vce(hc3 id )" {
+            if "`m'`n'" == "connectmedian" & "`v'" != "" continue
+            quietly nnsreg y x, method(`m') noise(`n') order(3) minobs(6) `v' noplot
+            assert "`e(method)'" == "`m'" & "`e(noise)'" == "`n'" & "`e(partition)'" == "xonly"
+            assert e(order) == 3 & e(minobs) == 6 & "`e(depvar)' `e(indepvar)'" == "y x"
+            assert ("`e(clustvar)'" == "id") == (strpos("`v'", "id") > 0)
+        }
+    }
 }
 
 * decimal comma
@@ -697,5 +832,1390 @@ set dp comma
 quietly nnsreg y x, method(ols) noplot
 assert mreldif(e(b), b0) == 0
 set dp period
+
+* decimals stored as float give the segments and counts of the same data in
+* whole numbers, although a mean of floats differs from a float in the ninth
+* digit
+clear
+quietly {
+    set obs 200
+    generate int k = 1 + mod(_n, 20)
+    generate int y = mod(7 * _n, 11) + floor(k^2 / 40)
+    generate float x = k / 10
+}
+foreach part in xonly xy {
+    forvalues q = 2/5 {
+        quietly nnsreg y k, order(`q') partition(`part') noplot
+        matrix S = e(segments)
+        quietly nnsreg y x, order(`q') partition(`part') noplot
+        matrix T = e(segments)
+        assert rowsof(S) == rowsof(T)
+        forvalues s = 1/`=rowsof(S)' {
+            assert S[`s', 5] == T[`s', 5]
+            assert reldif(S[`s', 2], 10 * T[`s', 2]) < 1e-6
+            assert reldif(S[`s', 3], T[`s', 3] / 10) < 1e-4
+        }
+    }
+}
+
+* and predict does not report the same decimals in double as out of range
+generate double z = k / 10
+drop x
+rename z x
+tempfile lg
+quietly log using `"`lg'"', text replace name(chk)
+predict fit
+quietly log close chk
+file open fh using `"`lg'"', read text
+file read fh line
+while r(eof) == 0 {
+    assert strpos(`"`macval(line)'"', "outside the estimation-sample range") == 0
+    file read fh line
+}
+file close fh
+
+* an observation that alone supports one end of the curve has no residual, and
+* its robust variance is zero; the other standard errors must not be lost.  By
+* hand: the line joins the means of y at x = 0, 2, and 2.1, which are 0, 3.5,
+* and 5/3, and the correction for the degrees of freedom is 6/3
+foreach type in float double {
+    clear
+    quietly {
+        set obs 6
+        generate y = real(word("4 4 0 3 0 1", _n))
+        generate `type' x = real(word("21 20 0 20 21 21", _n)) * (1/10)
+    }
+    quietly nnsreg y x, method(ols) order(4) minobs(3) vce(robust) noplot
+    matrix S = e(segments)
+    assert rowsof(S) == 2
+    assert reldif(S[1, 4], .25) < 1e-5
+    assert reldif(S[2, 4], 10 * sqrt(2 * 78/81 + .25)) < 1e-5
+}
+
+* the same with clusters: the standard errors are those of regress on the
+* variables that basis() saves, whose coefficients are the segment slopes
+sysuse auto, clear
+quietly nnsreg price mpg, method(ols) vce(cluster foreign) basis(b_) noplot
+matrix S = e(segments)
+assert e(N_exact) == 2
+quietly regress price b_*, vce(cluster foreign)
+matrix V = e(V)
+forvalues s = 1/`=rowsof(S)' {
+    assert V[`s', `s'] > 0
+    assert reldif(S[`s', 4], sqrt(V[`s', `s'])) < 1e-6
+}
+
+* with partition(xy), the data may be unable to tell the slopes on the two sides
+* of a knot apart, and least squares then leaves that knot out.  Once the
+* segments that share a slope are joined, regress finds no collinear terms, and
+* its slopes and standard errors are the ones reported, in any order of the data
+local joined = 0
+foreach seed in 2 5 6 8 {
+    clear
+    quietly {
+        set obs 250
+        set seed `seed'
+        generate double x = cond(runiform() < .7, 50 + 3 * rnormal(), 100 * runiform())
+        generate double y = sin(x / 5) + .4 * rnormal()
+        generate byte id = ceil(20 * runiform())
+    }
+    foreach v in "" "vce(robust)" "vce(cluster id)" {
+        quietly nnsreg y x, order(5) method(ols) partition(xy) `v' noplot
+        matrix S = e(segments)
+        local m = rowsof(S)
+        local rank = e(rank)
+        local df = e(df_r)
+        capture drop w*
+        local g = 1
+        matrix at = J(`m', 1, 1)
+        quietly generate double w1 = min(max(x - S[1, 1], 0), S[1, 2] - S[1, 1])
+        forvalues s = 2/`m' {
+            quietly generate double add = min(max(x - S[`s', 1], 0), S[`s', 2] - S[`s', 1])
+            if reldif(S[`s', 3], S[`s' - 1, 3]) < 1e-8 quietly replace w`g' = w`g' + add
+            else {
+                local ++g
+                quietly generate double w`g' = add
+            }
+            matrix at[`s', 1] = `g'
+            drop add
+        }
+        local joined = `joined' + `m' - `g'
+        quietly regress y w*, `v'
+        assert e(df_r) == `df'
+        if "`v'" == "" assert e(rank) == `rank' & e(rank) == `g' + 1
+        forvalues s = 1/`m' {
+            local k = at[`s', 1]
+            assert reldif(_b[w`k'], S[`s', 3]) < 1e-7
+            assert reldif(_se[w`k'], S[`s', 4]) < 1e-7
+        }
+        tempvar u
+        generate double `u' = runiform()
+        sort `u'
+        quietly nnsreg y x, order(5) method(ols) partition(xy) `v' noplot
+        matrix T = e(segments)
+        assert rowsof(T) == `m'
+        forvalues s = 1/`m' {
+            assert reldif(S[`s', 3], T[`s', 3]) < 1e-7 & reldif(S[`s', 4], T[`s', 4]) < 1e-7
+        }
+    }
+}
+assert `joined' > 0
+
+* vce(hc3 clustvar) with the same number of observations at every x, where
+* eigenvalues repeat: the variance is the one from fits that leave out one
+* cluster at a time
+forvalues seed = 1/12 {
+    clear
+    quietly {
+        set obs 300
+        set seed `seed'
+        generate byte k = mod(_n - 1, 10)
+        generate double x = k / 3
+        generate double y = mod(7 * _n, 23) / 10 + (k - 4)^2 / 5
+        generate byte g = ceil(8 * runiform())
+    }
+    quietly nnsreg y x, method(ols) vce(hc3 g) basis(b_) noplot
+    matrix S = e(segments)
+    local m = rowsof(S)
+    quietly regress y b_*
+    matrix b = e(b)
+    matrix D = J(`m', `m', 0)
+    forvalues i = 1/8 {
+        quietly regress y b_* if g != `i'
+        matrix d = e(b) - b
+        matrix d = d[1, 1..`m']
+        matrix D = D + d' * d
+    }
+    forvalues s = 1/`m' {
+        assert reldif(sqrt(D[`s', `s']), S[`s', 4]) < 1e-7
+    }
+}
+
+* ---------------------------------------------------------------------------
+* 8. Results for other commands, and data on unusual scales
+* ---------------------------------------------------------------------------
+* the coefficients and standard errors of the fit are in r(table), where etable
+* and collect find them, whatever has been printed or drawn
+capture program drop checktable
+program define checktable
+    tempname T V
+    matrix `T' = r(table)
+    assert colsof(`T') == colsof(e(b))
+    assert "`: colnames `T''" == "`: colnames e(b)'"
+    capture confirm matrix e(V)
+    local hasv = _rc == 0
+    if `hasv' matrix `V' = e(V)
+    forvalues j = 1/`=colsof(`T')' {
+        assert `T'[1, `j'] == e(b)[1, `j']
+        if `hasv' assert reldif(`T'[2, `j'], sqrt(`V'[`j', `j'])) < 1e-12
+    }
+end
+sysuse auto, clear
+quietly {
+    nnsreg price weight, order(1) noplot
+    checktable
+    nnsreg price weight, order(2) notable noheader
+    checktable
+    nnsreg price weight, order(2) slopeplot
+    checktable
+    nnsreg price weight, order(2) method(ols) vce(hc3) noplot fitted
+    checktable
+    summarize price
+    nnsreg
+    checktable
+    nnsreg, slopeplot
+    checktable
+    nnsreg price weight, order(2) partition(xy) noplot
+    checktable
+    nnsreg price weight, order(2) coefficients fitted
+    checktable
+    nnsreg, coefficients slopeplot
+    checktable
+}
+graph close _all
+
+* one extreme value must not make other values count as equal.  The results
+* are those for the same values stored as double.
+foreach big in 9999999 99999999 {
+    clear
+    quietly {
+        set obs 500
+        set seed 5
+        generate float x = rnormal()
+        generate y = sin(2 * x) + .3 * rnormal()
+        replace x = `big' in 1
+        generate double d = x
+        nnsreg y d, noplot
+        matrix T = e(segments)
+        nnsreg y x, noplot
+        matrix S = e(segments)
+    }
+    assert rowsof(S) == rowsof(T) & rowsof(S) > 3
+    forvalues s = 1/`=rowsof(S)' {
+        assert S[`s', 5] == T[`s', 5] & reldif(S[`s', 3], T[`s', 3]) < 1e-7
+    }
+}
+
+* whole numbers are exact, also beyond the 7 digits of float
+clear
+quietly {
+    set obs 400
+    set seed 9
+    generate byte k = floor(4 * runiform())
+    generate float x = 20000000 + 2 * k
+    generate y = k + rnormal()
+    nnsreg y k, order(2) noplot
+    matrix T = e(segments)
+    nnsreg y x, order(2) noplot
+    matrix S = e(segments)
+}
+assert rowsof(S) == rowsof(T)
+forvalues s = 1/`=rowsof(S)' {
+    assert S[`s', 5] == T[`s', 5] & reldif(S[`s', 3], T[`s', 3] / 2) < 1e-7
+}
+
+* large whole numbers that float had to round give the segments of the same
+* data in small numbers
+clear
+quietly {
+    set obs 270
+    generate byte k = 1 + mod(_n, 27)
+    generate float x = 123456789 * k
+    generate double y = mod(_n * 11, 7) + k / 9
+}
+foreach call in "order(2)" "order(4)" "order(4) noise(median)" "order(3) partition(xy)" {
+    quietly nnsreg y k, `call' noplot
+    matrix T = e(segments)
+    quietly nnsreg y x, `call' noplot
+    matrix S = e(segments)
+    assert rowsof(S) == rowsof(T)
+    forvalues s = 1/`=rowsof(S)' {
+        assert S[`s', 5] == T[`s', 5]
+        assert reldif(123456789 * S[`s', 3], T[`s', 3]) < 1e-5
+    }
+}
+
+* event time as one decimal year minus another has the rounding error of the
+* years.  The results are those for the difference in whole months over 12.
+forvalues r = 1/6 {
+    clear
+    quietly {
+        set obs 200
+        set seed `r'
+        generate int a = floor(240 * runiform())
+        generate int b = floor(120 * runiform())
+        generate double t = (2005 + a / 12) - (2005 + b / 12)
+        generate double m = (a - b) / 12
+        generate double y = .3 * max(0, m) + rnormal()
+    }
+    foreach call in "order(6)" "order(5) noise(median)" "partition(xy)" "partition(xy) method(ols)" {
+        quietly nnsreg y m, `call' noplot
+        matrix T = e(segments)
+        quietly nnsreg y t, `call' noplot
+        matrix S = e(segments)
+        assert rowsof(S) == rowsof(T)
+        forvalues s = 1/`=rowsof(S)' {
+            assert S[`s', 5] == T[`s', 5]
+            assert reldif(S[`s', 3], T[`s', 3]) < 1e-9
+        }
+    }
+}
+
+* decimals that went through float: the results are those for the exact values,
+* also when the variable was computed from floats, and generate(), predict, and
+* basis() all use the exact values
+capture program drop decimals
+program define decimals
+    args kind
+    quietly {
+        generate int a = floor(120 * runiform())
+        generate int b = floor(60 * runiform())
+        if `kind' == 1 {
+            // one start date
+            generate float yr = 2005 + a / 12
+            generate double x = yr - 2010
+            generate double exact = (a - 60) / 12
+        }
+        if `kind' == 2 {
+            // two dates
+            generate float yr = 2005 + a / 12
+            generate float y0 = 2005 + b / 12
+            generate float x = yr - y0
+            generate double exact = (a - b) / 12
+        }
+        if `kind' == 3 {
+            // less its mean
+            generate float yr = 2005 + a / 10
+            summarize yr
+            generate double x = yr - r(mean)
+            generate double exact = a / 10
+        }
+        if `kind' == 4 {
+            // dollars and cents
+            generate float x = 24000 + a / 100
+            generate double exact = 24000 + a / 100
+        }
+        if `kind' == 5 {
+            // tenths, with one value far away
+            generate float x = cond(_n == 1, 50000.1, a / 10)
+            generate double exact = cond(_n == 1, 50000.1, a / 10)
+        }
+        if `kind' == 6 {
+            // days in years
+            generate float yr = 2005 + 10 * a / 365.25
+            generate double x = yr - 2010
+            generate double exact = 10 * a / 365.25 - 5
+        }
+        if `kind' == 7 {
+            // hours between two clock times
+            generate float t1 = 8 + a / 60
+            generate float t0 = 7 + b / 60
+            generate double x = t1 - t0
+            generate double exact = 1 + (a - b) / 60
+        }
+        if `kind' == 8 {
+            // months, computed from years
+            generate float yr = 2005 + a / 12
+            generate double x = 12 * (yr - 2010)
+            generate double exact = a - 60
+        }
+        if `kind' == 9 {
+            // four decimals, which are not thirds
+            generate float x = a + .3333 * (b < 30)
+            generate double exact = a + .3333 * (b < 30)
+        }
+        if `kind' == 10 {
+            // centimeters from inches
+            generate float inches = a / 10
+            generate float x = 2.54 * inches
+            generate double exact = .254 * a
+        }
+        if `kind' == 11 {
+            // change between two readings from 2 to 20
+            generate float before = (50 + a) / 10
+            generate float after = (20 + a + b) / 10
+            generate double x = after - before
+            generate double exact = (b - 30) / 10
+        }
+        if `kind' == 12 {
+            // change of a price from 5 to 500 dollars
+            generate double cents = round(500 * exp(a / 26))
+            generate float before = cents / 100
+            generate float after = (cents + b - 30) / 100
+            generate float x = after - before
+            generate double exact = (b - 30) / 100
+        }
+        if `kind' == 13 {
+            // hours from the start to the end of a visit
+            generate float start = a / 6
+            generate float end = a / 6 + (5 + b) / 60
+            generate double x = end - start
+            generate double exact = (5 + b) / 60
+        }
+        if `kind' == 14 {
+            // tenths, above 131,072
+            generate float x = 140000 + a / 10
+            generate double exact = 140000 + a / 10
+        }
+        if `kind' == 15 {
+            // what three shares leave of 100 percent, for some nothing
+            generate int c = 1000 - a - b - cond(mod(_n, 3), 0, floor(100 * runiform()))
+            generate float s1 = a / 10
+            generate float s2 = b / 10
+            generate float s3 = c / 10
+            generate float x = 100 - s1 - s2 - s3
+            generate double exact = (1000 - a - b - c) / 10
+            drop c
+        }
+        generate double y = sin(exact / 2) + .02 * exact + rnormal()
+        drop a b
+    }
+end
+forvalues kind = 1/15 {
+    forvalues r = 1/2 {
+        foreach n in 30 300 {
+            clear
+            set seed `r'
+            quietly set obs `n'
+            decimals `kind'
+            foreach call in "vce(robust)" "partition(xy) method(ols) vce(hc3)" {
+                capture drop f p s
+                quietly nnsreg y exact, `call' noplot
+                assert e(moved) == 0
+                matrix T = e(segments)
+                quietly nnsreg y x, `call' noplot generate(f)
+                assert e(moved) > 0 & e(moved) < cond(`kind' == 14, .008, .002)
+                matrix S = e(segments)
+                assert rowsof(S) == rowsof(T)
+                forvalues s = 1/`=rowsof(S)' {
+                    assert S[`s', 5] == T[`s', 5]
+                    if T[`s', 4] < . {
+                        assert abs(S[`s', 3] - T[`s', 3]) < 1e-6 * (abs(T[`s', 3]) + T[`s', 4])
+                        assert reldif(S[`s', 4], T[`s', 4]) < 1e-6
+                    }
+                }
+                quietly predict double p
+                assert reldif(p, f) < 1e-9
+                quietly predict double s, stdp
+                assert s < .
+            }
+        }
+    }
+}
+
+* and predict does not report the rounded values as out of range
+clear
+quietly {
+    set obs 300
+    set seed 2
+    generate float c = 2005 + floor(240 * runiform()) / 12
+    generate float d = 2005 + floor(120 * runiform()) / 12
+    generate float x = c - d
+    generate double y = sin(x / 3) + .4 * rnormal()
+    nnsreg y x, noplot
+    replace d = x
+    drop x
+    generate double x = round(12 * d) / 12
+    summarize x
+    assert r(min) < e(xmin) - 1e-5
+}
+tempfile lg
+log using "`lg'", name(range) text
+predict double f
+log close range
+mata: t = cat(st_local("lg")); st_local("hit", strofreal(any(strpos(t, J(rows(t), 1, "outside")))))
+assert `hit' == 0
+
+* other values stay as they are: binary fractions, decimals in double, also over a
+* wide range, values close to each other or to a whole number, and steps of any
+* other length
+clear
+quietly {
+    set obs 500
+    set seed 3
+    generate double k = floor(8 * runiform())
+    generate float x1 = rnormal()
+    generate double x2 = rnormal()
+    generate float x3 = 24000 + floor(300 * runiform()) / 8
+    generate double x4 = k + .005 * floor(4 * runiform())
+    generate double x5 = k + .0001 * (k == 3) * floor(300 * runiform())
+    generate double x6 = 1000 + k * .785398163397448
+    generate double x7 = k + .0002 * rnormal()
+    generate double x8 = 1 + k * 2^-23
+    generate float x9 = 1 + k * 2^-23
+    generate double y = k + rnormal()
+    generate double x10 = floor(200 * runiform()) + .125 * (runiform() < .5)
+    generate float x11 = floor(200 * runiform()) + .25 * (runiform() < .5)
+    generate double x12 = floor(4000000 * runiform()) + .1 * (runiform() < .5)
+    generate double x13 = 1 / ceil(200 * runiform())
+    generate double x14 = round(100 * exp(rnormal(10, 1))) / 100
+    generate float t = 2010 + .0413579 * floor(200 * runiform())
+    generate double x15 = t - 2005
+    drop t
+    generate double x16 = cond(k < 3, 1e-9 * ceil(90 * runiform()), k)
+    generate float x17 = ln(k + 1)
+}
+forvalues j = 1/17 {
+    quietly nnsreg y x`j', noplot
+    assert e(moved) == 0
+    if `j' == 9 matrix S = e(segments)
+}
+quietly nnsreg y k, noplot
+matrix T = e(segments)
+mata: assert(st_matrix("S")[., 5] == st_matrix("T")[., 5])
+* also with one value far from a few that are close to each other
+clear
+quietly {
+    set obs 40
+    generate double x = 1 / real(word("3 156 174 186 187", 1 + mod(_n, 5)))
+    generate double y = _n
+    nnsreg y x, noplot
+}
+assert e(moved) == 0
+* and very small values beside decimals: by hand, the ranges have 2, 5, 5, 5, and 3
+* observations
+clear
+input double x y
+    2e-10 1
+    3e-9 1
+    8e-9 2
+    1.5e-8 3
+    2.6e-8 4
+    4.1e-8 5
+    5.7e-8 6
+    6.9e-8 7
+    7.7e-8 8
+    9.4e-8 9
+    .012 9
+    .035 8
+    .051 7
+    .118 8
+    .204 6
+    .333 5
+    .467 5
+    .58 4
+    .746 3
+    .921 2
+end
+quietly nnsreg y x, noise(median) noplot
+matrix S = e(segments)
+mata: assert(st_matrix("S")[., 5]' == (2, 5, 5, 5, 3))
+assert e(moved) == 0 & reldif(e(r2), .9095) < 1e-4
+* a trace amount beside zero is not zero, and exact fractions with 10 binary digits
+* stay as they are
+clear
+quietly {
+    set obs 230
+    generate int g = ceil(_n / 10)
+    generate float x = cond(g == 1, 0, cond(g == 2, 1e-8, (g - 2) / 10))
+    generate double y = cond(g == 1, 0, 5) + mod(37 * _n, 11) / 10 + sin(g / 4)
+    nnsreg y x, order(6) minobs(4) noplot
+}
+matrix S = e(segments)
+assert rowsof(S) == 22 & S[1, 5] == 10 & reldif(S[1, 2], 1e-8) < 1e-6
+clear
+quietly {
+    set obs 120
+    generate double k = real(word("117 128 243 301 302 508 714 785 912 935", 1 + mod(_n, 10)))
+    generate double x = k / 1024
+    generate double y = 5 * (k == 302) + mod(37 * _n, 11) / 10
+    nnsreg y k, order(5) minobs(4) noplot
+    matrix T = e(segments)
+    nnsreg y x, order(5) minobs(4) noplot
+}
+assert e(moved) == 0
+matrix S = e(segments)
+mata: assert(st_matrix("S")[., 5] == st_matrix("T")[., 5])
+
+* dates as years, with days as parts of 1/365 or, in leap years, 1/366: stored as
+* float, they give the same result as in double, for random dates, for a weekly
+* series that ends in the first days of a leap year, for every day once, and for the
+* outcome of partition(xy)
+foreach design in random weekly daily {
+    clear
+    quietly {
+        set seed 1
+        set obs 1096
+        generate day = td(1jan2011) + cond("`design'" == "daily", _n - 1, floor(1096 * runiform()))
+        if "`design'" == "weekly" {
+            keep in 1/100
+            replace day = td(3jan2024) - 7 * (_N - _n)
+        }
+        generate float year = year(day) + (doy(day) - 1) / doy(mdy(12, 31, year(day)))
+        generate double exact = year(day) + (doy(day) - 1) / doy(mdy(12, 31, year(day)))
+        generate y = rnormal()
+        generate byte sample = _n <= 900
+        nnsreg y exact if sample, noplot
+        matrix T = e(segments)
+        predict double fit_exact, xb
+        nnsreg y year if sample, noplot basis(b)
+        matrix S = e(segments)
+        predict double fit_year, xb
+        assert e(moved) > 0 & e(moved) < .00007 & e(grid_n) == 365.2425
+        mata: assert(mreldif(st_matrix("S"), st_matrix("T")) < 1e-9)
+        egen double total = rowtotal(b*)
+        assert reldif(total, exact) < 1e-15
+        assert reldif(fit_year, fit_exact) < 1e-9
+    }
+}
+quietly {
+    generate long z = 7 * _n
+    nnsreg exact z, partition(xy) noplot
+    matrix T = e(segments)
+    nnsreg year z, partition(xy) noplot
+    matrix S = e(segments)
+}
+mata: assert(st_matrix("S")[., (1, 2, 5)] == st_matrix("T")[., (1, 2, 5)])
+* numbers of this size that are no dates stay as they are
+quietly {
+    generate float income = 1000 + 3000 * runiform()
+    nnsreg y income, noplot
+}
+assert e(moved) == 0
+
+* totals of cents: all floats of this size are multiples of 1/512, but the values
+* are taken as cents, and equal totals of different parts count as equal
+clear
+quietly {
+    set obs 121
+    generate long cents = 2800000 + 307 * (_n - 1)
+    generate float a = floor(.47 * cents) / 100
+    generate float b = (cents - floor(.47 * cents)) / 100
+    generate float total = a + b
+    generate y = 5 * sin(_n / 20) + mod(37 * _n, 11)
+    expand 2, generate(copy)
+    replace a = floor(.3 * cents) / 100 if copy
+    replace b = (cents - floor(.3 * cents)) / 100 if copy
+    replace total = a + b if copy
+}
+foreach v in "" "noise(median)" "method(ols)" {
+    quietly nnsreg y cents, noplot `v'
+    matrix T = e(segments)
+    quietly nnsreg y total, noplot `v'
+    assert e(grid_n) == 100
+    matrix S = e(segments)
+    mata: assert(st_matrix("S")[., 5] == st_matrix("T")[., 5])
+    mata: assert(mreldif(st_matrix("S")[., 3] / 100, st_matrix("T")[., 3]) < 1e-9)
+}
+
+* the mean in place of missing values, and deviations from the means of units, which
+* are zero for units without a change.  The same values as whole numbers are exact.
+capture program drop means
+program define means
+    args kind type
+    quietly {
+        generate int unit = ceil(_n / 7)
+        generate int a = 2000 + floor(1200 * runiform())
+        if "`kind'" == "unit" {
+            // most units do not change
+            by unit, sort: replace a = a[1] if mod(unit, 5) != 0
+            generate `type' v = a / 100
+            by unit: egen `type' m = mean(v)
+            generate `type' x = v - m
+            by unit: egen double exact = total(a)
+            replace exact = 7 * a - exact
+            global q = 700
+        }
+        else {
+            generate byte known = runiform() < .8
+            generate `type' x = a / 100 if known
+            summarize x
+            replace x = r(mean) if !known
+            summarize a if known
+            generate double exact = cond(known, r(N) * a, round(r(sum)))
+            global q = 100 * r(N)
+        }
+        generate double y = sin(exact / 300) + rnormal()
+    }
+end
+foreach kind in missing unit {
+    foreach type in float double {
+        forvalues r = 1/5 {
+            clear
+            set seed `r'
+            quietly set obs 420
+            means `kind' `type'
+            quietly nnsreg y exact, noplot
+            matrix T = e(segments)
+            quietly nnsreg y x, noplot
+            matrix S = e(segments)
+            mata: assert(st_matrix("S")[., 5] == st_matrix("T")[., 5])
+            mata: assert(mreldif(st_matrix("S")[., 3] / $q, st_matrix("T")[., 3]) < 1e-3)
+        }
+    }
+}
+macro drop q
+
+* what is left after parts are subtracted from a whole is zero for most
+* observations, with a rounding error that differs from one to the next.  The same
+* amounts as whole numbers of cents are exact.
+clear
+quietly {
+    set obs 400
+    generate long whole = 1999 + 137 * mod(_n * 7, 41)
+    generate long part1 = 500 + 31 * mod(_n * 11, 29)
+    generate long part2 = 107 + 13 * mod(_n * 5, 23)
+    generate long left = cond(mod(_n, 10) < 8, 0, 100 + 25 * mod(_n * 3, 37))
+    generate long part3 = whole - part1 - part2 - left
+    generate double y = (mod(_n * 7919, 1000) + left) / 1000
+    generate byte age = 20 + mod(_n * 13, 60)
+    foreach type in double float {
+        capture drop a - due
+        generate `type' a = whole / 100
+        forvalues i = 1/3 {
+            generate `type' p`i' = part`i' / 100
+        }
+        generate `type' due = a - p1 - p2 - p3
+        foreach v in "" "noise(median)" "method(ols)" "partition(xy)" {
+            nnsreg y left, noplot `v'
+            matrix T = e(segments)
+            nnsreg y due, noplot `v'
+            matrix S = e(segments)
+            mata: assert(st_matrix("S")[., 5] == st_matrix("T")[., 5])
+            mata: assert(mreldif(st_matrix("S")[., 3] / 100, st_matrix("T")[., 3]) < 1e-7)
+        }
+        nnsreg left age, noplot partition(xy)
+        matrix T = e(segments)
+        nnsreg due age, noplot partition(xy)
+        matrix S = e(segments)
+        mata: assert(st_matrix("S")[., 5] == st_matrix("T")[., 5])
+    }
+}
+
+* a code such as 999999999 beside values of about 1 millionth does not turn these
+* values into rounding error
+clear
+quietly {
+    set obs 300
+    generate double exact = cond(_n == 1, 999999999e6, mod(_n * 37, 101))
+    generate double x = cond(_n == 1, 999999999, mod(_n * 37, 101) / 1e6)
+    generate double y = mod(_n * 37, 101) / 50 + mod(_n * 13, 7)
+    nnsreg y exact, noplot
+    matrix T = e(segments)
+    nnsreg y x, noplot
+    matrix S = e(segments)
+    mata: assert(st_matrix("S")[., 5] == st_matrix("T")[., 5])
+}
+
+* amounts with cents from 66,000 to 67,000 that all end in 2 or 7 are not multiples
+* of 1/88, although floats of that size leave this open
+clear
+quietly {
+    set obs 200
+    generate long cents = 6600017 + 315 * (_n - 1)
+    generate float x = cents / 100
+    generate double y = mod(53 * _n, 17) + abs(mod(_n, 40) - 20)
+    nnsreg y cents, noplot
+    matrix T = e(segments)
+    nnsreg y x, noplot
+    matrix S = e(segments)
+    mata: assert(st_matrix("S")[., 5] == st_matrix("T")[., 5])
+    mata: assert(mreldif(st_matrix("S")[., 3] / 100, st_matrix("T")[., 3]) < 1e-3)
+}
+
+* logarithms of doses are not decimals, although log10(2) is close to .30103
+clear
+quietly {
+    set obs 120
+    generate double x = log10(cond(mod(_n, 2), 1, 5) * 10^mod(_n, 3))
+    generate double y = x^2 + mod(_n * 7, 11)
+    nnsreg y x, noplot
+    assert e(moved) == 0
+}
+
+* the same data give the same result in every call, also when the values barely
+* suffice to recognize multiples of 1/12
+clear
+quietly {
+    local state = c(rngstate)
+    set seed 266
+    set obs 30
+    generate float before = floor(3600000 * runiform()) / 12
+    generate float after = floor(3600000 * runiform()) / 12
+    generate float x = after - before
+    generate double y = mod(7 * _n, 11)
+    set rngstate `state'
+    nnsreg y x, noplot
+    local p = e(grid_n)
+    matrix T = e(segments)
+    forvalues i = 1/20 {
+        nnsreg y x, noplot
+        assert e(grid_n) == `p'
+        matrix S = e(segments)
+        mata: assert(st_matrix("S") == st_matrix("T"))
+    }
+}
+
+* miles from whole kilometers have 6 decimals, which a float cannot hold for the
+* larger values; equal values still go to the same side of the center
+clear
+quietly {
+    set obs 249
+    generate km = _n
+    generate y = mod(7 * km, 11)
+    foreach factor in .621371 1.60934 3.78541 28.3495 {
+        capture drop x
+        generate float x = `factor' * km
+        foreach n in 29 101 249 {
+            nnsreg y km in 1/`n', noplot
+            matrix T = e(segments)
+            nnsreg y x in 1/`n', noplot
+            matrix S = e(segments)
+            mata: assert(st_matrix("S")[., 5] == st_matrix("T")[., 5])
+            mata: assert(mreldif(`factor' * st_matrix("S")[., 3], st_matrix("T")[., 3]) < 1e-5)
+        }
+    }
+}
+
+* the fitted value at the end of the range uses the observations up to the
+* nearest knot, and those up to halfway there, also with decimals in float
+clear
+quietly {
+    set obs 27
+    generate byte k = _n
+    generate float x = _n / 10
+    generate double y = mod(_n * 11, 7) + _n / 9
+    nnsreg y k, order(2) noplot
+    matrix T = e(segments)
+    nnsreg y x, order(2) noplot
+    matrix S = e(segments)
+    assert rowsof(S) == rowsof(T)
+    forvalues s = 1/`=rowsof(S)' {
+        assert S[`s', 5] == T[`s', 5] & reldif(S[`s', 3], 10 * T[`s', 3]) < 1e-5
+    }
+    sysuse auto, clear
+    generate int k = round(100 * gear_ratio)
+    nnsreg mpg k, partition(xy) noise(median) order(3) noplot
+    matrix T = e(segments)
+    nnsreg mpg gear_ratio, partition(xy) noise(median) order(3) noplot
+    matrix S = e(segments)
+    assert rowsof(S) == rowsof(T)
+    forvalues s = 1/`=rowsof(S)' {
+        assert S[`s', 5] == T[`s', 5] & reldif(S[`s', 3], 100 * T[`s', 3]) < 1e-4
+    }
+}
+
+* clock times in milliseconds and the same times in minutes since the first one
+* give the same fitted values, standard errors, and slopes per minute
+clear
+quietly {
+    set obs 361
+    set seed 1
+    generate double t = clock("23dec2026 10:00:00", "DMYhms") + 10000 * (_n - 1)
+    generate double m = (_n - 1) / 6
+    generate double y = sin(m / 10) + .3 * rnormal()
+    generate byte g = mod(_n, 20)
+}
+foreach method in connect ols {
+    foreach v in "" "vce(robust)" "vce(hc3)" "vce(cluster g)" "vce(hc3 g)" {
+        foreach x in t m {
+            quietly nnsreg y `x', method(`method') `v' noplot
+            matrix S`x' = e(segments)
+            matrix F`x' = e(fitted)
+            capture drop fit`x' se`x'
+            quietly predict double fit`x'
+            quietly predict double se`x', stdp
+        }
+        assert rowsof(St) == rowsof(Sm)
+        forvalues s = 1/`=rowsof(St)' {
+            assert reldif(St[`s', 3] * 60000, Sm[`s', 3]) < 1e-6
+            assert reldif(St[`s', 4] * 60000, Sm[`s', 4]) < 1e-6
+        }
+        forvalues i = 1/`=rowsof(Ft)' {
+            assert reldif(Ft[`i', 2], Fm[`i', 2]) < 1e-6 & reldif(Ft[`i', 3], Fm[`i', 3]) < 1e-6
+        }
+        assert reldif(fitt, fitm) < 1e-6 & reldif(set, sem) < 1e-6
+    }
+}
+
+* a segment far wider than the others, next to one value far away: the standard
+* errors of regress on the variables that basis() saves
+foreach big in 9999999 99999999 {
+    clear
+    quietly {
+        set obs 200
+        set seed 42
+        generate double x = runiform()
+        generate double y = 3 + sin(4 * x) + .3 * rnormal()
+        replace x = `big' in 200
+    }
+    foreach v in "" "vce(robust)" {
+        capture drop b_*
+        quietly nnsreg y x, method(ols) `v' basis(b_) noplot
+        matrix S = e(segments)
+        local m = rowsof(S)
+        quietly regress y b_*, `v'
+        forvalues s = 1/`m' {
+            assert reldif(S[`s', 4], _se[b_`s']) < 1e-6 * max(1, _se[b_`s']) & S[`s', 4] > 0
+            assert abs(S[`s', 4] / _se[b_`s'] - 1) < 1e-4
+        }
+    }
+}
+
+* partition(xy) with a very skewed regressor: of the knots that the data cannot
+* all use, those with the narrowest ranges around them are left out
+clear
+quietly {
+    set obs 400
+    set seed 35
+    generate double x = round(exp(10 + 2.5 * rnormal()))
+    generate double y = ln(x) + rnormal()
+    nnsreg y x, order(5) method(ols) partition(xy) noplot
+}
+matrix S = e(segments)
+matrix b = e(b)
+local out ""
+forvalues j = 1/`=rowsof(S) - 1' {
+    if b[1, `j' + 1] == 0 local out `out' `j'
+}
+assert "`out'" == "5 13 35 68" & e(N_noid) == 4
+assert S[6, 2] - S[5, 1] < S[7, 2] - S[6, 1]
+assert S[14, 2] - S[13, 1] < S[15, 2] - S[14, 1]
+
+* values that are almost equal: the ranges beside a knot that is not used have
+* one slope and one standard error, those of regress with these ranges joined.
+foreach data in 1 2 {
+    clear
+    quietly {
+        set obs 80
+        set seed `=cond(`data' == 1, 26, 14)'
+        generate double x = floor(20 * runiform())
+        replace x = x + cond(`data' == 1, 1e-5 * runiform(), 10^(-6 * runiform()))
+        generate double y = sin(x) + .4 * rnormal()
+        generate byte g = mod(_n, 16)
+    }
+    foreach v in "" "vce(robust)" "vce(hc3)" "vce(cluster g)" {
+        capture drop b_*
+        capture drop m_*
+        quietly nnsreg y x, method(ols) partition(xy) `v' basis(b_) noplot
+        assert e(moved) == 0
+        assert e(N_noid) > 0 & e(N_noid) < 10 & inlist(e(N_exact), 0, .)
+        matrix S = e(segments)
+        matrix b = e(b)
+        local m = rowsof(S)
+        local k = 0
+        forvalues s = 1/`m' {
+            if `s' == 1 | b[1, `s'] != 0 {
+                local ++k
+                quietly generate double m_`k' = b_`s'
+            }
+            else {
+                quietly replace m_`k' = m_`k' + b_`s'
+                assert S[`s', 3] == S[`s' - 1, 3] & S[`s', 4] == S[`s' - 1, 4]
+            }
+            local at_`s' = `k'
+        }
+        assert `k' == `m' - e(N_noid)
+        local r2 = e(r2)
+        quietly regress y m_*, `v'
+        assert reldif(e(r2), `r2') < 1e-9
+        forvalues s = 1/`m' {
+            assert reldif(S[`s', 3], _b[m_`at_`s'']) < 1e-6
+            assert abs(S[`s', 4] / _se[m_`at_`s''] - 1) < 1e-6
+        }
+    }
+}
+
+* e(rank), e(df_m), and e(F) describe e(V).  With one observation that alone
+* supports part of the curve, the rank is one less than the number of coefficients,
+* and e(F) is missing, as after regress, in any order of the data; without one, F is
+* that of regress in any units.
+sysuse auto, clear
+quietly nnsreg price mpg, method(ols) vce(robust) noplot
+assert e(rank) == 9 & e(df_m) == 8 & missing(e(F)) & e(N_exact) == 1
+quietly nnsreg price mpg, method(ols) vce(hc3) noplot
+assert e(rank) == 9 & e(df_m) == 8 & missing(e(F)) & e(N_exact) == 1
+quietly nnsreg price mpg, method(ols) vce(cluster foreign) noplot
+assert e(rank) == 1 & e(df_m) == 0 & missing(e(F))
+quietly nnsreg price mpg, method(ols) vce(cluster rep78) noplot
+assert e(N_clust) == 5 & e(rank) == 4 & e(df_m) == 3 & missing(e(F))
+clear
+quietly {
+    set obs 22
+    generate double x = cond(_n == 1, 0, cond(_n == 22, 60, 19 + _n))
+    generate double y = mod(7 * _n, 11) + x / 10
+    set seed 7
+    generate double u = .
+}
+forvalues i = 1/20 {
+    quietly replace u = runiform()
+    sort u
+    quietly nnsreg y x, method(ols) order(3) vce(robust) noplot
+    assert missing(e(F)) & e(rank) == 4
+}
+* the fitted value at the lowest x, which is 0, rests on one observation
+clear
+quietly {
+    set obs 40
+    generate double x = cond(_n == 1, 0, 18 + _n)
+    generate double y = sqrt(x) + mod(17 * _n, 9) / 7
+    set seed 7
+    generate double u = .
+}
+forvalues i = 1/20 {
+    quietly replace u = runiform()
+    sort u
+    foreach method in connect ols {
+        quietly nnsreg y x, method(`method') noplot
+        local k = e(rank)
+        assert `k' == e(N) - e(df_r)
+        quietly nnsreg y x, method(`method') vce(robust) noplot
+        assert e(rank) == `k' - 1 & e(df_m) == `k' - 2 & missing(e(F))
+    }
+}
+foreach scale in 1 1e-9 {
+    clear
+    quietly {
+        set obs 60
+        set seed 3
+        generate double x = exp(rnormal()) / `scale'
+        generate double y = `scale' * (ln(x * `scale') + rnormal())
+        generate byte g = mod(_n, 12)
+    }
+    foreach v in "robust" "hc3" "cluster g" {
+        capture drop b_*
+        quietly nnsreg y x, order(3) method(ols) vce(`v') basis(b_) noplot
+        local F = e(F)
+        assert e(rank) == 6 & e(df_m) == 5 & !missing(`F')
+        quietly regress y b_*, vce(`v')
+        if `scale' == 1 {
+            assert reldif(`F', e(F)) < 1e-7
+            local F_`=word("`v'", 1)' = `F'
+        }
+        else assert reldif(`F', `F_`=word("`v'", 1)'') < 1e-7
+    }
+}
+* also without vce(), where regress itself reports a smaller rank for an outcome in
+* very small units
+sysuse auto, clear
+quietly generate double tiny = 1e-12 * price
+foreach method in connect ols {
+    quietly nnsreg tiny weight, order(2) method(`method') noplot
+    assert e(rank) == 4 & e(df_m) == 3
+}
+
+* fractions that a float has exactly keep their differences: day numbers in
+* quarters give the counts of the same data in small numbers
+clear
+quietly {
+    set obs 100
+    generate double day = 24000 + mod(_n, 5) / 4
+    replace day = 24000.75 in 4
+    generate double y = mod(_n, 5) * 2 + (mod(_n, 5) >= 2) * 3 + mod(_n, 3) / 10
+    generate double small = day - 24000
+    generate float dayf = day
+}
+foreach v in day small dayf {
+    quietly nnsreg y `v', order(2) noplot
+    matrix S = e(segments)
+    assert S[1, 5] == 20 & S[2, 5] == 40 & S[3, 5] == 40
+}
+
+* every cluster alone determines its part of the curve: all variances are zero,
+* and so are the rank and the number of terms, also after method(ols)
+clear
+quietly {
+    set obs 60
+    set seed 5
+    generate int center = ceil(_n / 10)
+    generate double dose = 10 * center
+    generate double y = 3 + .1 * dose + rnormal()
+}
+foreach how in connect ols {
+    foreach v in "cluster center" "hc3 center" {
+        quietly nnsreg y dose, method(`how') vce(`v') noplot
+        assert e(rank) == 0 & e(df_m) == 0
+    }
+}
+* a perfect fit: as after regress, e(V) is zero, apart from rounding, and has rank 0
+clear
+quietly {
+    set obs 30
+    generate x = ceil(_n / 3)
+    generate y = 2 * x
+}
+foreach how in connect ols {
+    foreach v in "" "vce(robust)" {
+        quietly nnsreg y x, method(`how') `v' noplot
+        assert e(rank) == 0
+        mata: assert(max(abs(st_matrix("e(V)"))) < 1e-20)
+    }
+}
+
+* balanced data with one leverage repeated many times: vce(hc3) does not depend
+* on the order of the observations
+forvalues r = 1/8 {
+    sysuse bplong, clear
+    quietly {
+        set seed `r'
+        generate double u = runiform()
+        sort u
+        nnsreg bp patient, method(ols) partition(xy) order(5) minobs(2) vce(hc3) noplot
+    }
+    matrix S = e(segments)
+    assert e(rank) == 105 & e(N_exact) == 0 & reldif(S[102, 4], 8.746) < 1e-3
+}
+
+* basis() names the variables to add up where the data cannot tell the slopes on
+* the two sides of a knot apart, and regress on these sums gives the slopes
+foreach how in connect ols {
+    sysuse auto, clear
+    log using `"`lg'"', text replace name(chk)
+    nnsreg price mpg, method(`how') partition(xy) basis(b_) noplot notable
+    quietly log close chk
+    quietly nnsreg price mpg, method(ols) partition(xy) noplot
+    matrix S = e(segments)
+    matrix b = e(b)
+    local m = rowsof(S)
+    local k = 0
+    local sums ""
+    local dropped = 0
+    forvalues s = 1/`m' {
+        if `s' == 1 | b[1, `s'] != 0 {
+            local ++k
+            quietly generate double m_`k' = b_`s'
+            local one "b_`s'"
+        }
+        else {
+            quietly replace m_`k' = m_`k' + b_`s'
+            local one "`one' + b_`s'"
+            local ++dropped
+        }
+        local at_`s' = `k'
+        local last = (`s' == `m')
+        if !`last' local last = (b[1, `s' + 1] != 0)
+        if `last' & strpos("`one'", "+") {
+            local sums "`sums'`=cond("`sums'" == "", "", ", ")'`one'"
+        }
+    }
+    assert `dropped' == 1
+    tempname fh
+    file open `fh' using `"`lg'"', read text
+    local all ""
+    file read `fh' line
+    while r(eof) == 0 {
+        local all = strtrim("`all' " + strtrim(`"`macval(line)'"'))
+        file read `fh' line
+    }
+    file close `fh'
+    assert strpos("`all'", "two sides of 1 knot apart")
+    assert strpos("`all'", "in their place: `sums'.")
+    quietly regress price m_*
+    forvalues s = 1/`m' {
+        assert reldif(S[`s', 3], _b[m_`at_`s'']) < 1e-9
+    }
+}
+* a note advises to subtract a constant when the regressor is far from zero compared
+* with its range, because regress then loses digits in robust standard errors
+clear
+quietly {
+    set obs 361
+    set seed 5
+    generate double time = clock("24dec2026 08:00:00", "DMYhms") + 10000 * (_n - 1)
+    generate double hours = (time - time[1]) / 3600000
+    generate double y = sin(3 * hours) + rnormal()
+}
+foreach x in time hours {
+    log using `"`lg'"', text replace name(chk)
+    nnsreg y `x', method(ols) vce(robust) basis(`x'_) noplot
+    quietly log close chk
+    mata: t = cat(st_local("lg")); st_local("hit", strofreal(any(strpos(t, J(rows(t), 1, "far from zero")))))
+    assert `hit' == ("`x'" == "time")
+}
+matrix S = e(segments)
+quietly regress y hours_*, vce(robust)
+forvalues s = 1/`=rowsof(S)' {
+    assert reldif(S[`s', 3], _b[hours_`s']) < 1e-9 & reldif(S[`s', 4], _se[hours_`s']) < 1e-9
+}
+
+* the ends of the ranges are shown so that neighbors differ, without exponents
+capture program drop shown
+program define shown
+    args text
+    file open fh using `"$nns_log"', read text
+    file read fh line
+    local found = 0
+    while r(eof) == 0 {
+        if strpos(`"`macval(line)'"', "`text'") local found = 1
+        file read fh line
+    }
+    file close fh
+    assert `found'
+end
+tempfile lg
+global nns_log `"`lg'"'
+clear
+quietly {
+    set obs 200
+    set seed 11
+    generate double u = runiform()
+    generate double y = 10 * u + rnormal()
+    generate long x = 1234567 + floor(500 * u)
+    log using `"`lg'"', text replace name(chk)
+    noisily nnsreg y x, order(3) basis(b_) noplot
+    log close chk
+    summarize x
+}
+shown "1234568 to   1234635"
+assert "`: variable label b_1'" == "x from 1234568 to 1234635"
+clear
+quietly {
+    set obs 20
+    generate double x = round(2000.08 + .01 * mod(_n, 5), .01)
+    generate double y = mod(_n, 5)^2 + mod(_n, 3)
+    log using `"`lg'"', text replace name(chk)
+    noisily nnsreg y x, order(2) minobs(2) noplot
+    log close chk
+}
+shown "2000.115 to   2000.12"
+macro drop nns_log
+
+* predict: an extreme value at one end does not hide values below the other end
+clear
+quietly {
+    set obs 100
+    generate double x = _n
+    generate double y = _n + mod(_n, 7)
+    replace x = 1e8 in 100
+    nnsreg y x, noplot
+    replace x = 1 - _n / 10 in 1/50
+    log using `"`lg'"', text replace name(chk)
+    noisily predict double fit
+    log close chk
+}
+global nns_log `"`lg'"'
+shown "note: 50 observation(s) scored outside"
+macro drop nns_log
+
+* with many narrow segments, terms are almost collinear.  In exact fractions, 12
+* of these 300 observations alone support part of the curve, and the HC3
+* standard error of the slope from 32.648 to 32.828 is 8.2359.
+clear
+quietly {
+    set seed 61487
+    set obs 300
+    generate double x = exp(rnormal() / 2 + 3)
+    generate double y = 8 + .3 * max(0, x - 35) + 2.5 * rnormal()
+    generate id = _n
+    foreach v in robust hc3 "cluster id" "hc3 id" {
+        nnsreg y x, method(ols) partition(xy) order(5) vce(`v') noplot
+        assert e(N_exact) == 12
+        if "`v'" != "hc3" continue
+        matrix S = e(segments)
+        local found = 0
+        forvalues s = 1/`=rowsof(S)' {
+            if abs(S[`s', 1] - 32.648) < .001 & abs(S[`s', 2] - 32.828) < .001 {
+                assert reldif(S[`s', 4], 8.2359) < 1e-5
+                local ++found
+            }
+        }
+        assert `found' == 1
+    }
+}
+
+* the note of predict about values outside the range allows for the rounding of
+* values stored as float, and only for that: clock times that follow the last
+* reading by 4 minutes and whole numbers with 8 digits are outside
+capture program drop outside
+program define outside
+    args want
+    tempfile lg
+    tempvar p
+    quietly log using `"`lg'"', text replace name(chk)
+    predict double `p'
+    quietly log close chk
+    local got = 0
+    tempname fh
+    file open `fh' using `"`lg'"', read text
+    file read `fh' line
+    while r(eof) == 0 {
+        if regexm(`"`macval(line)'"', "note: ([0-9]+) observation") local got = real(regexs(1))
+        file read `fh' line
+    }
+    file close `fh'
+    assert `got' == `want'
+end
+clear
+quietly {
+    set obs 302
+    generate double y = _n / 100 + mod(_n, 7) in 1/300
+    generate double t = clock("24dec2026 08:00:00", "DMYhms") + 1000 * _n
+    replace t = t[300] + 240000 in 301
+    replace t = . in 302
+    nnsreg y t, noplot
+}
+outside 1
+quietly {
+    generate long k = 20260000 + _n
+    nnsreg y k, noplot
+}
+outside 2
+foreach a in float double {
+    foreach b in float double {
+        capture drop x
+        quietly generate `a' x = 20 + _n / 10 in 1/300
+        quietly nnsreg y x, noplot
+        drop x
+        quietly generate `b' x = 20 + _n / 10
+        outside 2
+    }
+}
+
+* limits with 7, 8, and 9 digits need no exponents
+sysuse census, clear
+quietly {
+    log using `"`lg'"', text replace name(chk)
+    noisily nnsreg medage pop, noplot
+    replace pop = 10 * pop
+    noisily nnsreg medage pop, noplot
+    log close chk
+}
+global nns_log `"`lg'"'
+shown "677242 to  1331415"
+shown "2758053 to  4030944"
+shown "14184219 to 23667902"
+shown "141842189 to 236679020"
+* and neither do limits that need 7 digits and a decimal
+clear
+quietly {
+    set obs 144
+    generate double jd = 2459580.5 + (_n - 1) / 24
+    generate double temp = 10 * sin(2 * _pi * jd) + mod(7 * _n, 5)
+    log using `"`lg'"', text replace name(chk)
+    noisily nnsreg temp jd, noplot
+    log close chk
+}
+shown "2459580.5 to 2459580.9"
+shown "2459586.1 to 2459586.5"
+macro drop nns_log
+
+* a fit without interior knots is a straight line, and predict scores it
+clear
+quietly {
+    set obs 200
+    generate double x = cond(_n <= 110, 0, cond(_n <= 140, 1, 2))
+    generate double y = x + mod(_n, 7)
+    foreach m in connect ols {
+        nnsreg y x, noise(median) method(`m') generate(fit) noplot
+        assert "`e(knotlist)'" == "" & rowsof(e(segments)) == 1
+        predict double p
+        predict double r, residuals
+        assert reldif(p, fit) < 1e-12 & reldif(p + r, y) < 1e-12
+        if "`m'" == "ols" {
+            predict double s, stdp
+            regress y x
+            predict double s_reg, stdp
+            assert reldif(s, s_reg) < 1e-7
+        }
+        drop fit p r
+    }
+}
+
+* quotation marks in graph_opts() reach the graph, also with several texts, and
+* a level with decimals takes a decimal comma where the other numbers have one
+clear
+quietly {
+    set obs 60
+    generate double x = _n
+    generate double y = sqrt(x) + mod(_n, 5) / 5
+    nnsreg y x, graph_opts(title("two" "lines") xlabel(0 "low" 60 "high"))
+    nnsreg, slopeplot graph_opts(title("two" "lines") xlabel(0 "low" 60 "high"))
+    * so do quotation marks in the labels of the variables
+    mata: st_varlabel("x", char(96) + "x" + char(34) + " and " + char(34) + "x" + char(96))
+    mata: st_varlabel("y", "the person" + char(96) + "s y")
+    nnsreg y x
+    nnsreg, slopeplot
+    mata: st_varlabel("x", "x" + char(96))
+    mata: st_varlabel("y", char(96))
+    nnsreg y x
+    nnsreg, slopeplot
+    log using `"`lg'"', text replace name(chk)
+    set dp comma
+    noisily nnsreg y x, level(92.5) noplot
+    set dp period
+    log close chk
+}
+graph close _all
+global nns_log `"`lg'"'
+shown "[92,5% conf. int.]"
+macro drop nns_log
+
+* a graph that stops with an error leaves the data and earlier results alone
+quietly {
+    regress y x in 1/30
+    scalar ll = e(ll)
+    foreach g in "" slopeplot {
+        capture nnsreg y x, `g' generate(fit) basis(b_) graph_opts(nosuch(1))
+        assert _rc == 198 & "`e(cmd)'" == "regress" & e(ll) == ll
+        count if e(sample)
+        assert r(N) == 30 & _N == 60
+        confirm new variable fit b_1
+    }
+    nnsreg y x, generate(fit) basis(b_)
+    assert "`e(basis)'" == "b_" & fit < . & b_1 < .
+    count if e(sample)
+    assert r(N) == 60 & _N == 60
+}
+graph close _all
 
 di as result _n "All nnsreg checks passed."

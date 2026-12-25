@@ -1,4 +1,4 @@
-*! version 2.0.0  23dec2026
+*! version 2.0.1  23dec2026
 *! Writes Stata output in the LaTeX form that the Stata Journal uses
 *! (.log.tex), with the command sjlog of the sjlatex package.
 *!
@@ -30,7 +30,7 @@ which nnsreg
 // 1. Default fit, with the slope of every segment
 sjlog using nnsreg_ex_slopes, replace
 use texas_education, clear
-nnsreg staar_pass spend_pupil, slopes noplot
+nnsreg staar_pass spend_pupil, noplot
 sjlog close, replace
 
 // 2. The same knots with least squares, and both sets of coefficients

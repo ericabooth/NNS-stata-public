@@ -1,4 +1,4 @@
-*! version 3.0.0  23dec2026
+*! version 3.0.1  23dec2026
 *! Tests, worked examples, and a small simulation study for nnsreg.
 *!
 *!   1. Tests of stored results, predict, the estimation sample, and errors
@@ -198,7 +198,7 @@ foreach d in education water clustered {
     local t `t_`d''
     use "examples/`d_`d''.dta", clear
     di _n "--- `n_`d'' ---"
-    nnsreg `y' `x', slopes noplot
+    nnsreg `y' `x', noplot
 
     foreach m of local methods {
         fit_one `m' f_`m' `y' `x'

@@ -1,7 +1,8 @@
 *! version 1.1.0  22dec2026  Eric A. Booth, Sr Researcher, Texas 2036
-*! nnsreg_estat: clean rejection of unsupported estat calls after nnsreg
+*! nnsreg_estat: estat after nnsreg
 *! Support: eric.a.booth@gmail.com
-*! 1.1.0: estat bootstrap works after the bootstrap prefix.
+* Versions
+* 1.1.0  22dec2026  estat bootstrap, after the bootstrap prefix.
 
 program define nnsreg_estat
     version 16.0

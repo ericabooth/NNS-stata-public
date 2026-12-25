@@ -1,11 +1,12 @@
-*! version 2.0.0  23dec2026
+*! version 2.0.1  23dec2026
 *! Real-data illustration: the motorcycle crash-helmet data.
 *!
 *! The data are 133 accelerometer readings against time after impact, first
 *! used by Silverman (1985, JRSS-B 47: 1-52), reprinted in Fan and Gijbels
 *! (1996), and shipped by Stata Press (webuse motorcycle).  Many readings share
-*! a time (94 distinct values), the mean is flat before the impact and then
-*! falls and rebounds sharply, and the spread differs a lot along the curve.
+*! a time (94 distinct values), the mean is flat for about the first 13
+*! milliseconds and then falls and rebounds sharply, and the spread differs a
+*! lot along the curve.
 *!
 *!   1. Fits in the full sample, with the slope of every segment
 *!   2. Repeated five-fold cross-validation, with folds of readings and with
@@ -113,7 +114,7 @@ webuse motorcycle, clear
 quietly levelsof time
 di as text "Readings: " _N ", distinct times: " r(r)
 
-nnsreg accel time, vce(robust) slopes noplot
+nnsreg accel time, vce(robust) noplot
 nnsreg, slopeplot graph_opts(name(slopes, replace))
 graph export "`out'/motorcycle_slopes.pdf", replace
 graph export "`out'/motorcycle_slopes.png", replace width(2000)

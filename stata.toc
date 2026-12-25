@@ -2,5 +2,5 @@ v 3
 d nnsreg: Nonlinear Nonparametric Statistics regression for Stata
 d Author: Eric A. Booth, Sr Researcher, Texas 2036
 d Support: eric.a.booth@gmail.com
-d Distribution-Date: 20261223
+d Distribution-Date: 20261225
 p nnsreg Nonlinear Nonparametric Statistics regression

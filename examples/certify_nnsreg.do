@@ -1,6 +1,6 @@
-*! version 1.4.0  25dec2026  Eric A. Booth, Sr Researcher, Texas 2036
+*! version 1.5.0  26dec2026  Eric A. Booth, Sr Researcher, Texas 2036
 *! certify_nnsreg.do: checks nnsreg against cases worked by hand, the R package
-*! NNS, regress, and mkspline, and choose_order against its steps written out
+*! NNS, regress, and mkspline, and order(cv) against its steps written out
 *!
 *! Run from the folder that holds the repository (or with nnsreg installed):
 *!     do examples/certify_nnsreg.do
@@ -18,8 +18,8 @@ tempname fh
 file open `fh' using `"`r(fn)'"', read text
 file read `fh' line
 file close `fh'
-if !strpos(`"`macval(line)'"', "version 1.6.0") {
-    di as error `"these checks are for version 1.6.0 of nnsreg, but Stata found another version in `r(fn)'"'
+if !strpos(`"`macval(line)'"', "version 1.7.0") {
+    di as error `"these checks are for version 1.7.0 of nnsreg, but Stata found another version in `r(fn)'"'
     exit 9
 }
 
@@ -2147,6 +2147,26 @@ quietly {
 }
 shown "2459580.5 to 2459580.9"
 shown "2459586.1 to 2459586.5"
+
+* limits between whole numbers, as with years, are shown with decimals, also in
+* the labels of basis(); limits that rounding hardly moves are not
+clear
+quietly {
+    set obs 250
+    generate int year = 2000 + mod(_n, 17)
+    generate long cost = 1000 * year
+    generate double y = mod(7 * _n, 11)
+    log using `"`lg'"', text replace name(chk)
+    noisily nnsreg y year, order(3) noplot basis(b_)
+    log close chk
+}
+shown "2001.53 to   2005.50"
+assert "`: variable label b_2'" == "year from 2001.53 to 2005.50"
+replace year = 1000 + 40 * _n
+quietly log using `"`lg'"', text replace name(chk)
+nnsreg y year, order(2) noplot
+quietly log close chk
+shown "1040 to     3520"
 macro drop nns_log
 
 * a fit without interior knots is a straight line, and predict scores it
@@ -2219,21 +2239,28 @@ quietly {
 graph close _all
 
 * ---------------------------------------------------------------------------
-* 9. choose_order: the same cross-validation, written out
+* 9. order(cv): the same cross-validation, written out
 * ---------------------------------------------------------------------------
-* Folds are drawn as the help file of choose_order describes: the observations
+* Folds are drawn as the help file describes: the observations
 * with the smallest and the largest x are always in the fits, and the others are
 * put in a random order and dealt out to the folds in turn.
 quietly {
     foreach m in connect ols {
         use data/clustered_peak_dip, clear
         generate long id = _n
-        choose_order outcome_index cluster_score, orders(2 5 3) folds(4) ///
-            repeats(2) seed(20) method(`m')
+        nnsreg outcome_index cluster_score, method(`m') noplot ///
+            order(cv, orders(2 5 3) folds(4) repeats(2) seed(20))
         assert id == _n
-        matrix T = r(table)
-        scalar chosen = r(order)
-        scalar chosen_segments = r(segments)
+        matrix T = e(cv)
+        scalar chosen = e(order)
+        scalar chosen_segments = rowsof(e(segments))
+        assert e(cv_folds) == 4 & e(cv_repeats) == 2
+        assert "`e(order_select)'" == "cv"
+        matrix G = e(segments)
+        matrix V = e(V)
+        nnsreg outcome_index cluster_score, method(`m') order(`=chosen') noplot
+        assert mreldif(G, e(segments)) == 0 & mreldif(V, e(V)) == 0
+        assert "`e(order_select)'" == "" & e(cv_folds) == .
         set seed 20
         matrix S = J(3, 1, 0)
         forvalues r = 1/2 {
@@ -2274,47 +2301,118 @@ quietly {
         assert chosen == T[`best', 1] & chosen_segments == T[`best', 2]
     }
 
-    * equal errors: the smaller order; earlier results and the seed
+    * equal errors: the smaller order; the same seed, the same results
     use data/texas_education, clear
-    regress staar_pass spend_pupil
-    scalar ll = e(ll)
-    choose_order staar_pass spend_pupil, minobs(300) repeats(1) seed(1)
-    assert r(order) == 1 & r(segments) == 2
-    assert "`e(cmd)'" == "regress" & e(ll) == ll
-    choose_order staar_pass spend_pupil, repeats(1) seed(5) orders(3/5)
-    matrix A = r(table)
-    choose_order staar_pass spend_pupil, repeats(1) seed(5) orders(3/5)
-    assert mreldif(A, r(table)) == 0
+    nnsreg staar_pass spend_pupil, minobs(300) order(cv, repeats(1) seed(1)) noplot
+    assert e(order) == 1 & rowsof(e(segments)) == 2
+    nnsreg staar_pass spend_pupil, order(cv, repeats(1) seed(5) orders(3/5)) noplot
+    matrix A = e(cv)
+    set dots off
+    nnsreg staar_pass spend_pupil, order(cv, repeats(1) seed(5) orders(3/5)) ///
+        noplot vce(robust)
+    set dots on
+    assert mreldif(A, e(cv)) == 0
 
     * errors that differ only in the last digits: the smaller order
     generate byte three = 1 + (spend_pupil > 11) + (spend_pupil > 14)
     forvalues s = 1/10 {
-        choose_order staar_pass three, method(ols) repeats(1) seed(`s')
-        matrix A = r(table)
-        forvalues i = 1/`=r(order) - 1' {
-            assert reldif(A[`i', 3], A[r(order), 3]) > 1e-10
+        nnsreg staar_pass three, method(ols) order(cv, repeats(1) seed(`s')) noplot
+        matrix A = e(cv)
+        forvalues i = 1/`=e(order) - 1' {
+            assert reldif(A[`i', 3], A[e(order), 3]) > 1e-10
         }
     }
     drop three
 
-    * errors leave the data alone
+    * new variables come from the fit at the chosen order
+    nnsreg staar_pass spend_pupil, order(cv, repeats(1) seed(5)) noplot ///
+        generate(fit) basis(b_)
+    predict double fit2
+    assert reldif(fit, fit2) < 1e-10
+    local k = rowsof(e(segments))
+    confirm variable b_`k'
+    capture confirm variable b_`=`k' + 1'
+    assert _rc == 111
+    drop fit fit2 b_*
+
+    * observations without a cluster are left out of the cross-validation too
+    generate c = mod(_n, 50) if _n > 30
+    nnsreg staar_pass spend_pupil, order(cv, repeats(1) seed(5)) vce(cluster c) noplot
+    matrix A = e(cv)
+    nnsreg staar_pass spend_pupil if c < ., order(cv, repeats(1) seed(5)) noplot
+    assert mreldif(A, e(cv)) == 0
+    drop c
+
+    * errors leave the data and earlier results alone
+    regress staar_pass spend_pupil
+    scalar ll = e(ll)
     describe, short
     local vars = r(k)
-    foreach c in "generate(z)" "basis(z)" "folds(1)" "repeats(0)" "orders(0)" ///
-        "nosuch(3)" {
-        capture choose_order staar_pass spend_pupil, `c'
-        assert inlist(_rc, 125, 198)
+    foreach o in "cv, folds(1)" "cv, repeats(0)" "cv, orders(0)" ///
+        "cv, nosuch(3)" "cv, noise(mean)" "cv 3" "cvx" "0" "-1" "4 5" "4.5" ///
+        "." "4, seed(1)" "" " " {
+        capture nnsreg staar_pass spend_pupil, order(`o') noplot
+        assert inlist(_rc, 101, 125, 198)
+        assert "`e(cmd)'" == "regress" & e(ll) == ll
     }
-    capture choose_order staar_pass spend_pupil in 1/19
+    generate b_1 = 1
+    capture nnsreg staar_pass spend_pupil, order(cv) basis(b_) noplot
+    assert _rc == 110
+    drop b_1
+    capture nnsreg staar_pass spend_pupil in 1/19, order(cv) noplot
     assert _rc == 2001
+    * a fit inside the cross-validation that fails
+    capture nnsreg staar_pass spend_pupil in 1/20, noplot ///
+        order(cv, orders(7) repeats(1) seed(1)) minobs(2) partition(xy)
+    assert inlist(_rc, 0, 198)
+    if _rc == 0 regress staar_pass spend_pupil
     generate c = _n if _n <= 19
-    capture choose_order staar_pass spend_pupil, vce(cluster c)
+    capture nnsreg staar_pass spend_pupil, order(cv) vce(cluster c) noplot
     assert _rc == 2001
     drop c
-    capture choose_order staar_pass
-    assert _rc == 102
     describe, short
-    assert r(k) == `vars' & "`e(cmd)'" == "regress"
+    assert r(k) == `vars' & "`e(cmd)'" == "regress" & e(ll) == ll
+
+    * other ways to write a whole number
+    foreach o in 5 +5 5.0 5e0 005 {
+        nnsreg staar_pass spend_pupil, order(`o') noplot
+        assert e(order) == 5
+    }
+    nnsreg staar_pass spend_pupil, graph_opts(legend(order())) noplot
+    assert e(order) == 4
+
+    * an if condition may use results in r()
+    foreach o in 4 5 "cv, repeats(1) seed(1)" {
+        summarize spend_pupil
+        local mean = r(mean)
+        nnsreg staar_pass spend_pupil if spend_pupil < r(mean), order(`o') noplot
+        scalar n1 = e(N)
+        count if spend_pupil < `mean'
+        assert n1 == r(N)
+    }
+
+    * an exact straight line: all errors are zero, so the lowest order
+    generate double line = 3 + .1 * spend_pupil
+    nnsreg line spend_pupil, order(cv, repeats(1) seed(1)) noplot
+    assert e(order) == 1
+    drop line
+
+    * a clash of names stops the command before the cross-validation
+    generate b_2 = 1
+    log using `"`lg'"', text replace name(chk)
+    capture noisily nnsreg staar_pass spend_pupil, order(cv) basis(b_) noplot
+    assert _rc == 110
+    capture noisily nnsreg staar_pass spend_pupil, order(cv) basis(c_) ///
+        generate(c_1) noplot
+    assert _rc == 110
+    log close chk
+    drop b_2
+
+    * replications would choose orders of their own
+    foreach p in "bootstrap _b" "jackknife _b" "permute staar_pass e(r2)" {
+        capture `p': nnsreg staar_pass spend_pupil, order(cv) noplot
+        assert _rc == 198
+    }
 }
 
 di as result _n "All nnsreg checks passed."

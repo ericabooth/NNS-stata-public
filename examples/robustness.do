@@ -1,4 +1,4 @@
-*! version 3.1.0  24dec2026
+*! version 3.2.0  26dec2026
 *! How often do the 95% intervals of nnsreg contain the slope they describe?
 *!
 *!   1. Independent errors with the same variance: every segment, orders 3
@@ -8,7 +8,7 @@
 *!   3. A noisier version of the clustered design: distance from the true
 *!      curve for nnsreg, npregress, and a spline with percentile knots
 *!   4. The order chosen by cross-validation from the same data
-*!      (choose_order): every segment, 1,000 samples from each of the
+*!      with order(cv): every segment, 1,000 samples from each of the
 *!      three designs, next to order 4 in the same samples
 *!
 *! Sections 3 and 4 choose the order with one set of folds, to save time.  For
@@ -39,7 +39,7 @@ local out "examples/output"
 
 // Writes the three example datasets and defines nns_simdata.
 do "examples/simulated_data.do"
-// Defines choose_knots.  choose_order comes with nnsreg.
+// Defines choose_knots.
 do "examples/choose_knots.do"
 
 // ---------------------------------------------------------------------------
@@ -199,8 +199,8 @@ forvalues r = 1/100 {
         }
         foreach m in connect ols {
             local ++j
-            choose_order y x, method(`m') repeats(1) seed(`=500000 + `r'')
-            nnsreg y x, order(`r(order)') method(`m') noplot
+            nnsreg y x, order(cv, repeats(1) seed(`=500000 + `r'')) ///
+                method(`m') noplot
             predict double f
             post_rmse `alt' `j' "nnsreg, method(`m'), chosen order" `r' f
         }
@@ -244,9 +244,9 @@ forvalues r = 1/1000 {
         tokenize `v'
         quietly nns_simdata, design(`d') seed(`=60000 + 3*(`r' - 1) + `i'')
         foreach m in connect ols {
-            quietly choose_order `1' `2', method(`m') repeats(1) ///
-                seed(`=1000001 + `r'')
-            local chosen = r(order)
+            quietly nnsreg `1' `2', method(`m') noplot ///
+                order(cv, repeats(1) seed(`=1000001 + `r''))
+            local chosen = e(order)
             foreach rule in chosen order4 {
                 local o = cond("`rule'" == "chosen", `chosen', 4)
                 quietly nnsreg `3' `2', order(`o') method(`m') noplot

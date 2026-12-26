@@ -1,7 +1,6 @@
-*! version 2.0.0  25dec2026
+*! version 2.0.1  26dec2026
 *! Chooses the number of knots of a spline by repeated five-fold
-*! cross-validation, with the rule and the folds of the command choose_order,
-*! which comes with nnsreg.
+*! cross-validation, with the rule and the folds of order(cv) in nnsreg.
 *!
 *! Running this file defines the program choose_knots:
 *!
@@ -14,7 +13,7 @@
 *! the smallest error is left in r(knots).  The defaults are knots(1/40), which
 *! allows about as many segments as orders 1 to 7 in samples of 200 to 300
 *! observations, and knots(3/7) with cubic; folds(5); and repeats(20).  With the
-*! same seed(), folds(), and repeats(), the folds are those of choose_order.
+*! same seed(), folds(), and repeats(), the folds are those of order(cv).
 *! Forty knots need at least 52 observations.
 capture program drop choose_knots
 program define choose_knots, rclass sortpreserve
@@ -78,7 +77,7 @@ end
 
 // Draws one set of folds.  The first and the last observation in the order of
 // the regressor get fold 0, which is always in the training data.
-// choose_order.ado has the same program.
+// nnsreg.ado has the same program under the name nnsreg_folds.
 capture program drop draw_folds
 program define draw_folds
     version 16

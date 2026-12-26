@@ -1,4 +1,4 @@
-*! version 3.2.0  25dec2026
+*! version 3.3.0  26dec2026
 *! Tests, worked examples, and a small simulation study for nnsreg.
 *!
 *!   1. Tests of stored results, predict, the estimation sample, and errors
@@ -6,7 +6,7 @@
 *!   3. Simulation study: 100 new samples from each of the three designs
 *!
 *! Every comparison shows nnsreg at its default order and at the order that
-*! five-fold cross-validation chooses (choose_order).  A linear spline with
+*! five-fold cross-validation chooses, order(cv).  A linear spline with
 *! knots at percentiles is shown with as many knots as nnsreg has at its
 *! default order and with the number of knots chosen by the same rule and with
 *! the same folds.  npregress chooses its bandwidth or its number of knots
@@ -43,7 +43,7 @@ local SETSMC = 20
 
 // Writes the three example datasets and defines nns_simdata.
 do "examples/simulated_data.do"
-// Defines choose_knots.  choose_order comes with nnsreg.
+// Defines choose_knots.
 do "examples/choose_knots.do"
 
 // ---------------------------------------------------------------------------
@@ -94,13 +94,10 @@ program define fit_one, rclass
         // connect3 to connect6, ols3 to ols6, connectcv, olscv
         local m = cond(substr("`method'", 1, 3) == "ols", "ols", "connect")
         local o = substr("`method'", strlen("`m'") + 1, .)
-        if "`o'" == "cv" {
-            quietly choose_order `y' `x', method(`m') repeats(`sets') seed(`seed')
-            local o = r(order)
-        }
+        if "`o'" == "cv" local o cv, repeats(`sets') seed(`seed')
         quietly nnsreg `y' `x', method(`m') order(`o') noplot
+        return scalar order = e(order)
         quietly predict double `new'
-        return scalar order = `o'
     }
 end
 
@@ -273,8 +270,9 @@ foreach d in education water clustered {
     // the order that cross-validation chooses for each method
     foreach m in connect ols {
         di _n as text "method(`m')" _c
-        choose_order `y' `x', method(`m') repeats(`SETS') seed(1)
-        local chosen_`m' = r(order)
+        nnsreg `y' `x', method(`m') order(cv, repeats(`SETS') seed(1)) ///
+            noplot noheader notable
+        local chosen_`m' = e(order)
     }
     di _n as text "Linear spline with knots at percentiles" _c
     choose_knots `y' `x', repeats(`SETS') seed(1)

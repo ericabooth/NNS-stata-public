@@ -1,6 +1,5 @@
 {smcl}
-{* *! version 1.6.0  25dec2026}{...}
-{vieweralsosee "choose_order" "help choose_order"}{...}
+{* *! version 1.7.0  26dec2026}{...}
 {vieweralsosee "[R] regress" "help regress"}{...}
 {vieweralsosee "[R] npregress kernel" "help npregress kernel"}{...}
 {vieweralsosee "[R] lpoly" "help lpoly"}{...}
@@ -10,6 +9,7 @@
 {viewerjumpto "Syntax" "nnsreg##syntax"}{...}
 {viewerjumpto "Description" "nnsreg##description"}{...}
 {viewerjumpto "Options" "nnsreg##options"}{...}
+{viewerjumpto "Choosing the order" "nnsreg##order"}{...}
 {viewerjumpto "Examples" "nnsreg##examples"}{...}
 {viewerjumpto "Stored results" "nnsreg##results"}{...}
 {viewerjumpto "How the fit is built" "nnsreg##methods"}{...}
@@ -44,6 +44,7 @@ options {opt level(#)}, {opt fitted}, {opt coefficients}, {opt slopes},
 {synoptline}
 {syntab:Main}
 {synopt:{opt ord:er(#)}}depth of the repeated splits; a higher {it:#} allows more segments; default is {cmd:order(4)}{p_end}
+{synopt:{cmd:order(cv}[{cmd:,} {help nnsreg##cv:{it:cv_options}}]{cmd:)}}choose the order by cross-validation; slow, because the line is fitted about 700 times{p_end}
 {synopt:{opt noi:se(string)}}center used to split groups and to form the regression points: {cmd:mean} or {cmd:median}; default is {cmd:noise(mean)}{p_end}
 {synopt:{opt meth:od(string)}}{cmd:connect} joins the group averages; {cmd:ols} uses least squares with the same knots; default is {cmd:method(connect)}{p_end}
 {synopt:{opt part:ition(string)}}variables on which groups are split: {cmd:xonly}, the regressor; {cmd:xy}, the regressor and the outcome; default is {cmd:partition(xonly)}{p_end}
@@ -109,8 +110,24 @@ After {cmd:method(connect)} with {cmd:partition(xy)} or {cmd:noise(median)}, no 
 {phang}
 {opt order(#)} sets the depth of the repeated splits: {cmd:order(1)} keeps the sample as one group, and each higher order adds one round, in which every group with more than {opt minobs()} observations is split.  {cmd:order(4)} has three rounds.  A larger {it:#} allows more line segments.  More segments can follow curvature more closely, but they can also make the fit more sensitive to local noise.  The default is {cmd:order(4)}, which gives up to nine segments with the default partition; {cmd:order(3)} gives up to five.  With a weak relationship (an R-squared of about .25 or less) in a small sample (up to about 250 observations), {cmd:order(3)} is often closer to the underlying curve than {cmd:order(4)}, and its confidence intervals for the slopes are usually less than half as wide as those of {cmd:order(4)}.  If you expect a peak or dip no wider than about two segments of the default fit, use {cmd:order(5)} or {cmd:order(6)}.  {it:#} must be a positive integer.
 
+{marker cv}{...}
+{phang}
+{cmd:order(cv}[{cmd:,} {it:cv_options}]{cmd:)} chooses the order from the data and then reports the slopes at that order.  {cmd:nnsreg} divides the sample at random into five parts, called folds.  At each order from 1 to 7, it fits the line to four folds and predicts the outcome in the fifth, until every fold has been left out once (five-fold cross-validation).  The knots are formed again in every fit, with the {opt method()}, {opt noise()}, {opt partition()}, and {opt minobs()} that you specify, so the order chosen can differ between {cmd:method(connect)} and {cmd:method(ols)}.  Because one random division can favor an order by chance, {cmd:nnsreg} repeats this with 20 random divisions and uses the order whose average squared prediction error is smallest.  See {help nnsreg##order:Choosing the order} for when to use it and how to read the output.
+
 {pmore}
-{cmd:nnsreg} uses the order that you type, or 4; it does not search for a better one.  If you want the data to help you decide, run the optional command {helpb choose_order} before {cmd:nnsreg}.  It shows how well {cmd:nnsreg} predicts observations left out of the fit at each order from 1 to 7 (cross-validation).  You then type the order that you decide on in {opt order()}.
+{it:This takes time.}  With the default settings, {cmd:nnsreg} fits the line 700 times (7 orders x 5 folds x 20 repeats): about 10 seconds with 300 observations and a few minutes with 25,000 on a recent computer.  A dot appears after every repeat, so 20 dots mean that the comparison is finished.  {cmd:order(cv, repeats(5))} takes a quarter of the time.
+
+{pmore}
+{it:cv_options} are
+
+{p 12 16 2}{opth ord:ers(numlist)}, the orders to compare; default is {cmd:orders(1/7)}{p_end}
+{p 12 16 2}{opt fol:ds(#)}, the number of folds; default is {cmd:folds(5)}.  The sample must have at least four times as many observations as there are folds; with many tied values or a small {opt minobs()}, more can be needed.{p_end}
+{p 12 16 2}{opt rep:eats(#)}, the number of times that the sample is divided anew; default is {cmd:repeats(20)}{p_end}
+{p 12 16 2}{opt seed(#)}, the random-number seed.  With the same seed and the same data in the same sort order, {cmd:nnsreg} draws the same folds and chooses the same order again.{p_end}
+{p 12 16 2}{opt nodots}, to leave out the dots{p_end}
+
+{pmore}
+{cmd:order(cv)} is not allowed with the {helpb bootstrap}, {helpb jackknife}, and {helpb permute} prefixes, because every replication would choose its own order.  Type the chosen order as a number there, for example, {cmd:order(5)}.  The standard errors of {cmd:bootstrap} then do not account for the choice of the order either.
 
 {phang}
 {opt noise(string)} specifies the center used for partitioning and regression points.  {cmd:noise(mean)}, the default, uses arithmetic means.  {cmd:noise(median)} uses medians and is a useful sensitivity check when the regressor or outcome is skewed or contains outlying values.
@@ -177,11 +194,52 @@ its colors from the current graph scheme.  The option must be typed in full.
 {phang}
 {opt basis(stub)} saves one variable per segment, {it:stub}{cmd:1}, {it:stub}{cmd:2}, and so on, to be used in place of the regressor in another command.  Each variable is the part of the regressor that lies in one segment, so its coefficient is the slope of that segment.  In a regression with covariates, it is the adjusted slope.  Such a regression uses least squares, so without covariates and weights it gives the slopes of {cmd:method(ols)}, not those of the default table.  If the other command omits a variable because of collinearity, the coefficients on the neighboring variables are not the slopes of their segments.  This happens with {cmd:partition(xy)} when the data cannot tell the slopes on the two sides of a knot apart; a note then lists the sums of variables to use in their place.  To test whether the slope changes at a knot, compare the coefficients on both sides with {helpb test} or {helpb lincom}.  The variables are created wherever the regressor is not missing.  With {cmd:partition(xonly)} the knots do not depend on the outcome, so the standard errors of the other command apply.  {cmd:nnsreg} finds the knots without weights, even if the other command uses weights.
 
+{marker order}{...}
+{title:Choosing the order}
+
+{pstd}
+{it:You do not have to choose an order.}  Without the option, {cmd:nnsreg} uses {cmd:order(4)},
+which gives up to nine segments.  If you fix the order before you look at the data, the confidence
+intervals need no correction for that decision.
+
+{pstd}
+{it:Use order(cv)} if nine segments may be too few, because a graph from {helpb lowess}
+or {helpb lpoly} shows a narrow peak or dip, or too many, because the sample is
+small or the relationship is weak.
+
+{pstd}
+{it:The output} first lists the orders that were compared, with the number of
+segments that each gives in the whole sample and the root mean squared error
+(RMSE) of the predictions for observations that were left out of the fit
+("held-out RMSE"), in the units of the outcome.  A smaller RMSE means better
+predictions.  The word "smallest" marks the order that {cmd:nnsreg} uses; if two
+orders have the same RMSE, it is the lower one.  The usual output for
+that order follows.
+
+{pstd}
+{it:If several orders have nearly the same RMSE,} the lower order gives fewer and
+longer segments with narrower confidence intervals.  You can type that order
+yourself, for example, {cmd:order(3)}.
+
+{pstd}
+{it:In your report,} say that cross-validation chose the order, and show the slopes
+at the default order as well.  The standard errors do not account for a choice
+that used the outcome, so the confidence intervals contain the slope that they
+describe slightly less often than at the default order.
+
+{pstd}
+One observation with the smallest value of the regressor and one with the largest
+are used in every fit and are never predicted, so that no prediction lies outside
+the range of the data in the fit.  The folds are drawn by observation, so the
+observations should be independent of one another.  With clustered data,
+observations of one cluster can fall in different folds; the RMSEs can then be too
+small and can favor an order that is too high.
+
 {marker examples}{...}
 {title:Examples}
 
 {pstd}The first examples use data from the Stata website.  The others use
-{cmd:texas_education.dta}, one of three simulated datasets that come with the
+{cmd:texas_education.dta}, a simulated dataset that comes with the
 package.  This command copies it, {cmd:texas_water.dta}, and
 {cmd:clustered_peak_dip.dta} into the current folder
 ({stata `"net get nnsreg, from("https://raw.githubusercontent.com/ericabooth/NNS-stata-public/main/")"':click to run}):{p_end}
@@ -241,15 +299,21 @@ fit stored above, so that {cmd:predict} uses it{p_end}
 {phang2}{stata "regress staar_pass spend_pupil" : . regress staar_pass spend_pupil}{p_end}
 {phang2}{stata "npregress kernel staar_pass spend_pupil" : . npregress kernel staar_pass spend_pupil}{p_end}
 
-{pstd}Decide on the order with the data, in two steps: {helpb choose_order} compares
-the orders from 1 to 7 and stores the one with the smallest prediction error in
-{cmd:r(order)}, and {cmd:nnsreg} then fits the line at that order{p_end}
+{pstd}Choose the order by cross-validation.  The data are 133 readings of the
+acceleration of the head after a simulated motorcycle crash, and the curve has a
+narrow dip.  The RMSE is smallest at order 5 (24.2, against 27.0 at the default
+order 4), so the table of segments is that of order 5{p_end}
 {phang2}{stata "webuse motorcycle, clear" : . webuse motorcycle, clear}{p_end}
-{phang2}{stata "choose_order accel time, seed(1)" : . choose_order accel time, seed(1)}{p_end}
-{phang2}{stata "nnsreg accel time, order(`r(order)') vce(hc3)" : . nnsreg accel time, order(`r(order)') vce(hc3)}{p_end}
+{phang2}{stata "nnsreg accel time, order(cv, seed(1)) vce(hc3)" : . nnsreg accel time, order(cv, seed(1)) vce(hc3)}{p_end}
 
-{pstd}Two scripts in the GitHub repository verify the command; they are not part
-of {cmd:net install}.  {cmd:examples/certify_nnsreg.do} checks it against cases
+{pstd}List the RMSEs again, compare only the orders from 3 to 6, and show the
+slopes at the default order, to report beside those at order 5{p_end}
+{phang2}{stata "matrix list e(cv)" : . matrix list e(cv)}{p_end}
+{phang2}{stata "nnsreg accel time, order(cv, orders(3/6) seed(1)) vce(hc3)" : . nnsreg accel time, order(cv, orders(3/6) seed(1)) vce(hc3)}{p_end}
+{phang2}{stata "nnsreg accel time, vce(hc3)" : . nnsreg accel time, vce(hc3)}{p_end}
+
+{pstd}The GitHub repository also has scripts that verify the command; {cmd:net install}
+does not copy them.  {cmd:examples/certify_nnsreg.do} checks it against cases
 small enough to work by hand, against regression points from the R package NNS,
 and against {helpb regress} and {helpb mkspline}.
 {cmd:examples/test_nnsreg.do} has more tests, comparisons with other smoothers,
@@ -275,10 +339,12 @@ and a simulation study:{p_end}
 {synopt:{cmd:e(F)}}model F statistic; missing for {cmd:method(connect)}, and with {opt vce()} if {cmd:e(rank)} is less than k, as it is when {cmd:e(N_exact)} is above 0, or if there are not more than k clusters{p_end}
 {synopt:{cmd:e(ll)}}log likelihood; missing for {cmd:method(connect)}{p_end}
 {synopt:{cmd:e(ll_0)}}log likelihood of the constant-only model; missing for {cmd:method(connect)}{p_end}
-{synopt:{cmd:e(order)}}value of {opt order()}{p_end}
+{synopt:{cmd:e(order)}}value of {opt order(#)}, or the order chosen by {cmd:order(cv)}{p_end}
 {synopt:{cmd:e(order_used)}}highest order at which a group was split; 1 if no group was split{p_end}
 {synopt:{cmd:e(N_groups)}}number of groups in the final partition{p_end}
 {synopt:{cmd:e(minobs)}}value of {opt minobs()}{p_end}
+{synopt:{cmd:e(cv_folds)}}number of folds, with {cmd:order(cv)}{p_end}
+{synopt:{cmd:e(cv_repeats)}}number of random divisions of the sample, with {cmd:order(cv)}{p_end}
 {synopt:{cmd:e(df_m)}}model degrees of freedom{p_end}
 {synopt:{cmd:e(df_r)}}residual degrees of freedom; number of clusters less one if the standard errors are clustered{p_end}
 {synopt:{cmd:e(rank)}}rank of {cmd:e(V)}, or the number of coefficients that the data identify when {cmd:e(V)} is not stored{p_end}
@@ -299,6 +365,7 @@ and a simulation study:{p_end}
 {synopt:{cmd:e(model)}}{cmd:connect} for the connected fit; {cmd:ols} for the least-squares fit{p_end}
 {synopt:{cmd:e(noise)}}{cmd:mean} or {cmd:median}{p_end}
 {synopt:{cmd:e(partition)}}{cmd:xy} or {cmd:xonly}{p_end}
+{synopt:{cmd:e(order_select)}}{cmd:cv}, with {cmd:order(cv)}{p_end}
 {synopt:{cmd:e(knotlist)}}knots, separated by spaces{p_end}
 {synopt:{cmd:e(vce)}}{cmd:ols}, {cmd:robust}, {cmd:cluster}, {cmd:hc3}, or {cmd:none}{p_end}
 {synopt:{cmd:e(vcetype)}}display label for robust or cluster-robust standard errors, when applicable{p_end}
@@ -312,6 +379,7 @@ and a simulation study:{p_end}
 {synopt:{cmd:e(knotmat)}}knots in full precision (column vector), if there are any{p_end}
 {synopt:{cmd:e(segments)}}one row per segment: x_lo, x_hi, slope, se, n{p_end}
 {synopt:{cmd:e(fitted)}}one row for each end and knot: x, fitted, se{p_end}
+{synopt:{cmd:e(cv)}}one row for each order compared: order, segments, rmse; with {cmd:order(cv)}{p_end}
 
 {p2col 5 20 24 2: Functions}{p_end}
 {synopt:{cmd:e(sample)}}marks estimation sample{p_end}
@@ -437,7 +505,8 @@ start.
 
 {phang}
 {it:Very large values.}  The table has room for range limits of up to 9
-characters.  If the values of the regressor are longer, as with clock times in
+characters.  The limits are numbers also when the regressor is a date: a daily
+date appears as the number of days since 1 January 1960.  If the values of the regressor are longer, as with clock times in
 milliseconds, subtract a constant or use a larger unit first, for example,
 hours since the first reading.  Do so as well before you use {cmd:bootstrap} or
 put the variables of {opt basis()} in another command, because the standard errors
@@ -510,7 +579,7 @@ descriptive unless the research design supports a causal claim.
 The confidence level applies to each interval separately, not to all intervals
 together.  When you test several slopes, use a higher confidence level; see
 {opt level()}.  Fix {opt order()} before you look at the slopes.  If the order
-comes from {helpb choose_order}, the outcome helped to choose it, and the
+comes from {cmd:order(cv)}, the outcome helped to choose it, and the
 intervals do not account for that; report how you chose the order.
 
 {marker small}{...}

@@ -1,4 +1,4 @@
-*! version 2.2.0  25dec2026
+*! version 2.3.0  26dec2026
 *! Real-data illustration: the motorcycle crash-helmet data.
 *!
 *! The data are 133 accelerometer readings against time after impact, first
@@ -15,7 +15,7 @@
 *!      folds of times.  Knots are always chosen in the training folds.
 *!
 *! nnsreg is shown at its default order and at the order that five-fold
-*! cross-validation chooses (choose_order), and the two splines with a fixed
+*! cross-validation chooses, order(cv), and the two splines with a fixed
 *! number of knots and with the number chosen by the same rule.  In part 2, the
 *! orders and the numbers of knots are chosen again inside every training
 *! sample, with the same folds of readings for every method.  npregress chooses
@@ -44,7 +44,7 @@ local SEED    90210
 local SETS    100
 global SETSCV 20
 
-// Defines choose_knots.  choose_order comes with nnsreg.
+// Defines choose_knots.
 do "examples/choose_knots.do"
 
 // ---------------------------------------------------------------------------
@@ -125,11 +125,7 @@ program define fit_train
         // connect3 to connect5, ols3 to ols5, connectcv, olscv
         local m = cond(substr("`method'", 1, 3) == "ols", "ols", "connect")
         local o = substr("`method'", strlen("`m'") + 1, .)
-        if "`o'" == "cv" {
-            choose_order accel time if train, method(`m') repeats($SETSCV) ///
-                seed($INNER)
-            local o = r(order)
-        }
+        if "`o'" == "cv" local o cv, repeats($SETSCV) seed($INNER)
         nnsreg accel time if train, method(`m') order(`o') noplot
         predict double `new'
     }
@@ -168,8 +164,9 @@ graph export "`out'/motorcycle_slopes.png", replace width(2000)
 // the order that cross-validation chooses, and the slopes at that order
 foreach m in connect ols {
     di _n as text "method(`m')" _c
-    choose_order accel time, method(`m') repeats(`SETS') seed(1)
-    local o_`m'cv = r(order)
+    nnsreg accel time, method(`m') order(cv, repeats(`SETS') seed(1)) ///
+        noplot noheader notable
+    local o_`m'cv = e(order)
 }
 nnsreg accel time, order(`o_connectcv') vce(hc3) noplot
 nnsreg, slopeplot graph_opts(name(slopes_chosen, replace) ///

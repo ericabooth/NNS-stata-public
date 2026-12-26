@@ -1,7 +1,8 @@
-*! version 1.6.0  25dec2026  Eric A. Booth, Sr Researcher, Texas 2036
+*! version 1.7.0  26dec2026  Eric A. Booth, Sr Researcher, Texas 2036
 *! nnsreg: Nonlinear Nonparametric Statistics using Partial Moments in Stata
 *! Support: eric.a.booth@gmail.com
 * Versions
+* 1.7.0  26dec2026  order(cv) chooses the order by cross-validation.
 * 1.6.0  25dec2026  The output is the table of segments, and coefficients adds
 *                   the table of changes in slope.  Decimals stored as float are
 *                   read as exact decimals.  The legend is below the graph.
@@ -48,7 +49,7 @@ program define nnsreg, eclass
     }
     local nns_cmdline "nnsreg `0'"
     syntax varlist(min=2 max=2 numeric) [if] [in] [, ///
-        ORDer(integer 4) ///
+        ORDer(passthru) ///
         NOIse(string) ///
         METHod(string) ///
         PARTition(string) ///
@@ -95,8 +96,36 @@ program define nnsreg, eclass
         di as error "{p 0 4 2}the regressor cannot be named `xvar', because nnsreg names its coefficients knot1, knot2, and so on; rename the variable{p_end}"
         exit 198
     }
-    if `order' < 1 {
-        di as error "order() must be a positive integer"
+    // order(#), or order(cv [, suboptions]) for the order that
+    // cross-validation chooses in step 2
+    local usecv = 0
+    local cvopts ""
+    // syntax treats order(), as from an undefined macro, as no option
+    if `"`order'"' == "" & regexm(`"`nns_cmdline'"', "[ ,)]ord(e|er)?\(\)") {
+        di as error "order() must be a positive integer or cv"
+        exit 198
+    }
+    if `"`order'"' == "" local order 4
+    else {
+        local typed = substr(`"`order'"', 7, length(`"`order'"') - 7)
+        gettoken first cvopts : typed, parse(" ,")
+        if `"`first'"' == "cv" local usecv = 1
+        else {
+            capture nnsreg_order typed, `order'
+            if _rc {
+                di as error "order() must be a positive integer or cv"
+                exit 198
+            }
+            local order `typed'
+        }
+    }
+    // The coefficients belong to the segments, so replications that choose
+    // orders of their own cannot be combined
+    local prefix `c(prefix)'
+    local resample bootstrap jackknife permute
+    local prefix : list prefix & resample
+    if `usecv' & "`prefix'" != "" {
+        di as error "{p 0 4 2}order(cv) is not allowed with bootstrap, jackknife, or permute, because every replication would choose its own order and could have other segments; type the chosen order as a number, such as order(5){p_end}"
         exit 198
     }
     if `minobs' < 2 {
@@ -181,6 +210,15 @@ program define nnsreg, eclass
         confirm new variable `generate'
         nnsreg_newname `generate'
     }
+    // The first two segment variables of basis() always exist; order(cv) takes
+    // long, so a clash with their names should stop it before it starts.
+    if `usecv' & "`basis'" != "" {
+        confirm new variable `basis'1 `basis'2
+        if inlist("`generate'", "`basis'1", "`basis'2") {
+            di as error "generate() and basis() would create the same variable, `generate'"
+            exit 110
+        }
+    }
 
     // Count observations
     quietly count if `touse'
@@ -191,6 +229,21 @@ program define nnsreg, eclass
     if `N' < 3 {
         di as error "nnsreg needs at least 3 observations"
         exit 2001
+    }
+
+    // order(cv): choose the order by cross-validation, with the same
+    // settings and the same observations as the fit below
+    if `usecv' {
+        if "`basis'" != "" {
+            confirm new variable `basis'1
+            nnsreg_newname `basis'1
+        }
+        tempname cvtable
+        nnsreg_cv `depvar' `indepvar' `touse' `noise' `method' `partition' `minobs' `cvopts'
+        matrix `cvtable' = r(table)
+        local order = r(order)
+        local cv_folds = r(folds)
+        local cv_repeats = r(repeats)
     }
 
     // 3. Run partitioning and compute knots and NNS coefficients in Mata
@@ -580,6 +633,13 @@ program define nnsreg, eclass
     ereturn matrix segments = `segmat'
     ereturn matrix fitted = `fitmat'
 
+    if `usecv' {
+        ereturn local order_select "cv"
+        ereturn scalar cv_folds = `cv_folds'
+        ereturn scalar cv_repeats = `cv_repeats'
+        ereturn matrix cv = `cvtable'
+    }
+
     // 9. Display the table of segments, and any other table asked for
     tempname rtable
     nnsreg_display, level(`level') `coefficients' `slopes' `fitted' ///
@@ -672,6 +732,127 @@ program define nnsreg, eclass
             di as text "{p 0 6 2}note: the values of `indepvar' are far from zero compared with their range, so standard errors from another command that uses the new variables can be wrong or missing.  Subtract a constant from `indepvar' first.{p_end}"
         }
     }
+end
+
+// Checks the number in order(#) and puts it in a local macro of the caller.
+// The results in r() stay, because an if condition may use them.
+program define nnsreg_order
+    syntax name, order(integer)
+    if `order' < 1 exit 198
+    c_local `namelist' `order'
+end
+
+// Chooses the order by repeated cross-validation, for order(cv).  The sample
+// is divided at random into folds, nnsreg is fitted without one fold at a time
+// and predicts it, and the squared errors are averaged over the repeats.
+program define nnsreg_cv, rclass sortpreserve
+    foreach a in y x touse noise method partition {
+        gettoken `a' 0 : 0
+    }
+    gettoken minobs 0 : 0, parse(" ,")
+    capture noisily syntax [, ORDers(numlist integer >0 sort) ///
+        FOLds(integer 5) REPeats(integer 20) SEED(string) noDOTS]
+    if _rc {
+        di as error "{p 0 4 2}in order(cv, ...); the suboptions are orders(), folds(), repeats(), seed(), and nodots{p_end}"
+        exit _rc
+    }
+    if "`orders'" == "" local orders 1 2 3 4 5 6 7
+    local orders : list uniq orders
+    if `folds' < 2 | `repeats' < 1 {
+        di as error "folds() must be at least 2 and repeats() at least 1"
+        exit 198
+    }
+    if c(dots) == "off" local dots nodots
+    quietly count if `touse'
+    local n = r(N)
+    if `n' < 4 * `folds' {
+        di as error "{p 0 4 2}order(cv) with `folds' folds needs at least `=4 * `folds'' observations{p_end}"
+        exit 2001
+    }
+    local settings noise(`noise') method(`method') ///
+        partition(`partition') minobs(`minobs') noplot noheader notable
+
+    tempname T held
+    _estimates hold `held', restore nullok
+    if `"`seed'"' != "" set seed `seed'
+    local rows : word count `orders'
+    matrix `T' = J(`rows', 3, 0)
+    matrix colnames `T' = order segments rmse
+    matrix rownames `T' = `orders'
+    tempvar u fold h e
+    quietly {
+        generate double `u' = .
+        generate int `fold' = .
+        generate double `e' = .
+    }
+    di as text _n "Cross-validation of order(): `folds' folds, " ///
+        "`repeats' " cond(`repeats' == 1, "repeat", "repeats") ", " ///
+        `rows' * `folds' * `repeats' " fits"
+    if "`dots'" == "" _dots 0, title(Repeats) reps(`repeats')
+    forvalues r = 1/`repeats' {
+        quietly nnsreg_folds `x' `touse' `u' `fold' `folds' `n'
+        local i 0
+        foreach o of local orders {
+            local ++i
+            quietly replace `e' = .
+            forvalues k = 1/`folds' {
+                capture noisily quietly nnsreg `y' `x' ///
+                    if `touse' & `fold' != `k', order(`o') `settings'
+                if _rc {
+                    local rc = _rc
+                    di as error "{p 0 4 2}order(cv) stopped at order `o', in a fit without one of the `folds' folds; use fewer folds(), leave out high orders in orders(), or raise minobs(){p_end}"
+                    exit `rc'
+                }
+                quietly predict double `h' if `touse' & `fold' == `k'
+                quietly replace `e' = (`y' - `h')^2 ///
+                    if `touse' & `fold' == `k'
+                drop `h'
+            }
+            summarize `e', meanonly
+            // all but the two observations at the ends of the range
+            assert r(N) == `n' - 2
+            matrix `T'[`i', 3] = `T'[`i', 3] + r(mean) / `repeats'
+        }
+        if "`dots'" == "" _dots `r' 0
+    }
+    if "`dots'" == "" di ""
+
+    // The segments in the whole sample, and the order with the smallest error.
+    // Differences in the last digits of a double, also around an error of
+    // zero, count as ties, and the lower order is used.
+    quietly summarize `y' if `touse'
+    local tiny = 1e-10 * r(sd)
+    local best 1
+    local i 0
+    foreach o of local orders {
+        local ++i
+        quietly nnsreg `y' `x' if `touse', order(`o') `settings'
+        matrix `T'[`i', 1] = `o'
+        matrix `T'[`i', 2] = rowsof(e(segments))
+        matrix `T'[`i', 3] = sqrt(`T'[`i', 3])
+        if `T'[`i', 3] < `T'[`best', 3] * (1 - 1e-10) - `tiny' local best `i'
+    }
+    di as text _n "order()   segments   held-out RMSE"
+    forvalues i = 1/`rows' {
+        di as result %7.0f `T'[`i', 1] %11.0f `T'[`i', 2] ///
+            %16.5g `T'[`i', 3] as text cond(`i' == `best', "   smallest", "")
+    }
+    return scalar order = `T'[`best', 1]
+    return scalar folds = `folds'
+    return scalar repeats = `repeats'
+    return matrix table = `T'
+end
+
+// Draws one set of folds.  The first and the last observation in the order of
+// the regressor get fold 0, which is always in the training data.
+program define nnsreg_folds
+    args x touse u fold folds n
+    replace `u' = cond(`touse', runiform(), .)
+    sort `touse' `x' `u'
+    replace `u' = cond(_n == _N, -2, -1) ///
+        if `touse' & (_n == _N | _n == _N - `n' + 1)
+    sort `touse' `u'
+    replace `fold' = cond(`u' < 0, 0, 1 + mod(_n, `folds')) if `touse'
 end
 
 // Stop if a variable of this name cannot be made because the name is a reserved
@@ -780,7 +961,8 @@ program define nnsreg_display
     if "`noheader'" == "" {
         local order_used = e(order_used)
         local early ""
-        if `order_used' < e(order) local early " (splitting ended at order `order_used')"
+        if "`e(order_select)'" == "cv" local early " (chosen by cross-validation)"
+        if `order_used' < e(order) local early "`early' (splitting ended at order `order_used')"
         di ""
         di as text "Nonlinear Nonparametric Statistics (NNS) Regression"
         di as text "Dependent variable:   " as result "`e(depvar)'"
@@ -805,6 +987,9 @@ program define nnsreg_display
     }
     if "`notable'" == "" | "`slopes'" != "" {
         nnsreg_slopes, level(`level')
+    }
+    if "`e(order_select)'" == "cv" & "`e(vce)'" != "none" {
+        di as text "{p 0 6 2}note: cross-validation used the outcome to choose the order; the standard errors do not account for that.{p_end}"
     }
     if "`e(vce)'" == "none" {
         di as text "{p 0 6 2}note: no standard errors are reported, because the points of this fit depend on the outcome in a way that ordinary formulas ignore.  Use partition(xonly) with noise(mean), or method(ols), if you need them.{p_end}"
@@ -1779,7 +1964,7 @@ string scalar nns_title(string scalar name)
 // "lo to hi" has to fit into 22 columns, where hi is shown in its full width.
 // If no general format does all this, whole numbers may, where they round an
 // end by no more than 4 digits would, or up to 9 characters with decimals.
-string scalar nns_limfmt(real colvector t, real scalar pair)
+string scalar nns_limfmt_g(real colvector t, real scalar pair)
 {
     string rowvector fmt
     string colvector s, lo, hi
@@ -1815,6 +2000,35 @@ string scalar nns_limfmt(real colvector t, real scalar pair)
         if (!any(s[|1 \ n - 1|] :== s[|2 \ n|])) return("%9." + strofreal(i) + "f")
     }
     return(fmt[differ ? differ : last])
+}
+
+// The same, but with decimals if that format prints a limit that is not a
+// whole number as one and so moves it by over 2% of a segment, as
+// with calendar years: 2001.5 and not 2002.
+string scalar nns_limfmt(real colvector t, real scalar pair)
+{
+    string scalar f, best
+    string colvector s
+    real colvector gap, near
+    real scalar i, n
+
+    f = nns_limfmt_g(t, pair)
+    n = rows(t)
+    // a decimal comma, from set dp comma, counts as a point here
+    s = subinstr(strtrim(strofreal(t, f)), ",", ".")
+    if (n < 3 | any(strpos(s, "e"))) return(f)
+    gap = t[|2 \ n|] - t[|1 \ n - 1|]
+    near = rowmin(((gap[1] \ gap), (gap \ gap[n - 1])))
+    if (!any((t :!= round(t)) :& !strpos(s, ".") :&
+        (abs(strtoreal(s) - t) :> .02 * near))) return(f)
+    best = f
+    for (i = 1; i <= 3; i++) {
+        s = subinstr(strtrim(strofreal(t, "%9." + strofreal(i) + "f")), ",", ".")
+        if (max(strlen(s)) > 9 | any(strpos(s, "e"))) break
+        best = "%9." + strofreal(i) + "f"
+        if (all(abs(strtoreal(s) - t) :<= .005 * near)) break
+    }
+    return(best)
 }
 
 // Simple Linear Regression (returns intercept, slope)

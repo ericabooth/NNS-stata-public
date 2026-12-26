@@ -15,7 +15,7 @@
 *!      folds of times.  Knots are always chosen in the training folds.
 *!
 *! nnsreg is shown at its default order and at the order that five-fold
-*! cross-validation chooses (choose_order.do), and the two splines with a fixed
+*! cross-validation chooses (choose_order), and the two splines with a fixed
 *! number of knots and with the number chosen by the same rule.  In part 2, the
 *! orders and the numbers of knots are chosen again inside every training
 *! sample, with the same folds of readings for every method.  npregress chooses
@@ -44,8 +44,8 @@ local SEED    90210
 local SETS    100
 global SETSCV 20
 
-// Defines choose_order and choose_knots.
-do "examples/choose_order.do"
+// Defines choose_knots.  choose_order comes with nnsreg.
+do "examples/choose_knots.do"
 
 // ---------------------------------------------------------------------------
 // Fit one method to the observations with train == 1 and predict for all.

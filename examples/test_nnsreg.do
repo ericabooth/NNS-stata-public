@@ -6,7 +6,7 @@
 *!   3. Simulation study: 100 new samples from each of the three designs
 *!
 *! Every comparison shows nnsreg at its default order and at the order that
-*! five-fold cross-validation chooses (choose_order.do).  A linear spline with
+*! five-fold cross-validation chooses (choose_order).  A linear spline with
 *! knots at percentiles is shown with as many knots as nnsreg has at its
 *! default order and with the number of knots chosen by the same rule and with
 *! the same folds.  npregress chooses its bandwidth or its number of knots
@@ -43,8 +43,8 @@ local SETSMC = 20
 
 // Writes the three example datasets and defines nns_simdata.
 do "examples/simulated_data.do"
-// Defines choose_order and choose_knots.
-do "examples/choose_order.do"
+// Defines choose_knots.  choose_order comes with nnsreg.
+do "examples/choose_knots.do"
 
 // ---------------------------------------------------------------------------
 // Helper programs

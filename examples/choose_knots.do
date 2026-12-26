@@ -1,38 +1,9 @@
-*! version 1.0.0  24dec2026
-*! Chooses the order() of nnsreg by repeated five-fold cross-validation.
+*! version 2.0.0  25dec2026
+*! Chooses the number of knots of a spline by repeated five-fold
+*! cross-validation, with the rule and the folds of the command choose_order,
+*! which comes with nnsreg.
 *!
-*! Running this file defines the program choose_order:
-*!
-*!     choose_order yvar xvar [if] [in] [, orders(numlist) folds(#)
-*!         repeats(#) seed(#) nnsreg_options]
-*!
-*! For every order, nnsreg is fitted to four fifths of the sample and predicts
-*! the remaining fifth, five times, so that every observation is predicted
-*! once.  The knots are placed again each time.  One observation with the
-*! smallest value of the regressor and one with the largest stay in the
-*! training data, so no prediction lies outside the range.  repeats() draws new
-*! folds and averages the squared errors.  With one set of folds, the choice
-*! can depend on the draw; use 20 or more in an analysis.  Folds are drawn by
-*! observation, so the observations should be independent of one another.
-*!
-*! The program lists the root mean squared error of the held-out observations
-*! for every order and leaves the order with the smallest one in r(order) (the
-*! smaller order if two are equal).  The defaults are orders(1/7), folds(5),
-*! and repeats(20).  Other options, such as method(ols), are passed on to
-*! nnsreg.  Estimation results that are in memory stay there.
-*!
-*! Example, with the files that net get copies into the current folder:
-*!
-*!     do choose_order.do
-*!     use texas_education, clear
-*!     choose_order staar_pass spend_pupil, seed(1)
-*!     nnsreg staar_pass spend_pupil, order(`r(order)')
-*!
-*! An order that is chosen this way depends on the outcome.  Report how it was
-*! chosen, and show the result at the default order as well.
-*!
-*! The file also defines choose_knots, which the example scripts use to choose
-*! the number of knots of a spline by the same rule and with the same folds:
+*! Running this file defines the program choose_knots:
 *!
 *!     choose_knots yvar xvar [if] [in] [, knots(numlist) cubic folds(#)
 *!         repeats(#) seed(#)]
@@ -42,91 +13,9 @@
 *! the restricted cubic spline of mkspline, cubic.  The number of knots with
 *! the smallest error is left in r(knots).  The defaults are knots(1/40), which
 *! allows about as many segments as orders 1 to 7 in samples of 200 to 300
-*! observations, and knots(3/7) with cubic.
-capture program drop choose_order
-program define choose_order, rclass sortpreserve
-    version 16
-    syntax varlist(min=2 max=2 numeric) [if] [in] [, ///
-        ORDers(numlist integer >0) FOLds(integer 5) REPeats(integer 20) ///
-        SEED(string) GENerate(passthru) BASis(passthru) NOPlot SLOPEPlot *]
-    marksample touse
-    gettoken y x : varlist
-    if "`generate'`basis'" != "" {
-        display as error "generate() and basis() are not allowed here; " ///
-            "add them when you fit the chosen order"
-        exit 198
-    }
-    if "`orders'" == "" local orders 1 2 3 4 5 6 7
-    numlist "`orders'", sort
-    local orders "`r(numlist)'"
-    local orders : list uniq orders
-    if `folds' < 2 | `repeats' < 1 {
-        display as error "folds() must be at least 2 and repeats() at least 1"
-        exit 198
-    }
-    quietly count if `touse'
-    if r(N) < 4 * `folds' {
-        display as error "too few observations for `folds' folds"
-        exit 2001
-    }
-    tempname T held
-    _estimates hold `held', restore nullok
-    // some options, such as vce(cluster), leave out more observations
-    quietly nnsreg `y' `x' if `touse', `options' noplot
-    quietly replace `touse' = e(sample)
-    quietly count if `touse'
-    local n = r(N)
-    if "`seed'" != "" set seed `seed'
-    local rows : word count `orders'
-    matrix `T' = J(`rows', 3, 0)
-    matrix colnames `T' = order segments rmse
-    matrix rownames `T' = `orders'
-    tempvar u fold h e
-    quietly {
-        generate double `u' = .
-        generate int `fold' = .
-        generate double `e' = .
-        forvalues r = 1/`repeats' {
-            draw_folds `x' `touse' `u' `fold' `folds' `n'
-            local i 0
-            foreach o of local orders {
-                local ++i
-                replace `e' = .
-                forvalues k = 1/`folds' {
-                    nnsreg `y' `x' if `touse' & `fold' != `k', ///
-                        order(`o') `options' noplot
-                    predict double `h' if `touse' & `fold' == `k'
-                    replace `e' = (`y' - `h')^2 if `touse' & `fold' == `k'
-                    drop `h'
-                }
-                summarize `e', meanonly
-                assert r(N) == `n' - 2
-                matrix `T'[`i', 3] = `T'[`i', 3] + r(mean) / `repeats'
-            }
-        }
-        local best 1
-        local i 0
-        foreach o of local orders {
-            local ++i
-            nnsreg `y' `x' if `touse', order(`o') `options' noplot
-            matrix `T'[`i', 1] = `o'
-            matrix `T'[`i', 2] = rowsof(e(segments))
-            matrix `T'[`i', 3] = sqrt(`T'[`i', 3])
-            if `T'[`i', 3] < `T'[`best', 3] local best `i'
-        }
-    }
-    display as text _n "`folds'-fold cross-validation, `repeats' " ///
-        cond(`repeats' == 1, "set", "sets") " of folds"
-    display as text "order()   segments   held-out RMSE"
-    forvalues i = 1/`rows' {
-        display as result %7.0f `T'[`i', 1] %11.0f `T'[`i', 2] ///
-            %16.5g `T'[`i', 3] as text cond(`i' == `best', "   smallest", "")
-    }
-    return scalar segments = `T'[`best', 2]
-    return scalar order = `T'[`best', 1]
-    return matrix table = `T'
-end
-
+*! observations, and knots(3/7) with cubic; folds(5); and repeats(20).  With the
+*! same seed(), folds(), and repeats(), the folds are those of choose_order.
+*! Forty knots need at least 52 observations.
 capture program drop choose_knots
 program define choose_knots, rclass sortpreserve
     version 16
@@ -145,6 +34,13 @@ program define choose_knots, rclass sortpreserve
     if `folds' < 2 | `repeats' < 1 | `n' < 4 * `folds' {
         display as error "too few folds, repeats, or observations"
         exit 198
+    }
+    // a linear spline with k knots has k + 2 terms, a cubic one k
+    local terms = real(word("`knots'", -1)) + 2 * ("`cubic'" == "")
+    if `terms' > `n' - ceil((`n' - 2) / `folds') {
+        display as error "too few observations for so many knots; " ///
+            "specify smaller numbers in knots()"
+        exit 2001
     }
     if "`seed'" != "" set seed `seed'
     local rows : word count `knots'
@@ -166,7 +62,8 @@ program define choose_knots, rclass sortpreserve
     forvalues i = 1/`rows' {
         matrix `T'[`i', 1] = real(word("`knots'", `i'))
         matrix `T'[`i', 2] = sqrt(`T'[`i', 2] / (`repeats' * (`n' - 2)))
-        if `T'[`i', 2] < `T'[`best', 2] local best `i'
+        // a difference in the last digits of a double is not a difference
+        if `T'[`i', 2] < `T'[`best', 2] * (1 - 1e-10) local best `i'
     }
     display as text _n "`folds'-fold cross-validation, `repeats' " ///
         cond(`repeats' == 1, "set", "sets") " of folds"
@@ -181,6 +78,7 @@ end
 
 // Draws one set of folds.  The first and the last observation in the order of
 // the regressor get fold 0, which is always in the training data.
+// choose_order.ado has the same program.
 capture program drop draw_folds
 program define draw_folds
     version 16

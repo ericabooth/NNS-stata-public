@@ -1,6 +1,6 @@
-*! version 1.3.0  23dec2026  Eric A. Booth, Sr Researcher, Texas 2036
+*! version 1.4.0  25dec2026  Eric A. Booth, Sr Researcher, Texas 2036
 *! certify_nnsreg.do: checks nnsreg against cases worked by hand, the R package
-*! NNS, regress, and mkspline
+*! NNS, regress, and mkspline, and choose_order against its steps written out
 *!
 *! Run from the folder that holds the repository (or with nnsreg installed):
 *!     do examples/certify_nnsreg.do
@@ -2217,5 +2217,104 @@ quietly {
     assert r(N) == 60 & _N == 60
 }
 graph close _all
+
+* ---------------------------------------------------------------------------
+* 9. choose_order: the same cross-validation, written out
+* ---------------------------------------------------------------------------
+* Folds are drawn as the help file of choose_order describes: the observations
+* with the smallest and the largest x are always in the fits, and the others are
+* put in a random order and dealt out to the folds in turn.
+quietly {
+    foreach m in connect ols {
+        use data/clustered_peak_dip, clear
+        generate long id = _n
+        choose_order outcome_index cluster_score, orders(2 5 3) folds(4) ///
+            repeats(2) seed(20) method(`m')
+        assert id == _n
+        matrix T = r(table)
+        scalar chosen = r(order)
+        scalar chosen_segments = r(segments)
+        set seed 20
+        matrix S = J(3, 1, 0)
+        forvalues r = 1/2 {
+            generate double u = runiform()
+            sort cluster_score u
+            replace u = cond(_n == _N, -2, -1) if inlist(_n, 1, _N)
+            sort u
+            generate byte k = cond(_n <= 2, 0, 1 + mod(_n, 4))
+            local row 0
+            foreach o in 2 3 5 {
+                local ++row
+                forvalues f = 1/4 {
+                    nnsreg outcome_index cluster_score if k != `f', ///
+                        order(`o') method(`m') noplot
+                    matrix B = e(b)
+                    * the fitted line from equation (1), term by term
+                    generate double p = B[1, colsof(B)] + B[1, 1] * cluster_score
+                    forvalues j = 1/`=colsof(B) - 2' {
+                        replace p = p + B[1, `j' + 1] * ///
+                            max(0, cluster_score - real(word("`e(knotlist)'", `j')))
+                    }
+                    generate double e2 = (outcome_index - p)^2 if k == `f'
+                    summarize e2
+                    matrix S[`row', 1] = S[`row', 1] + r(sum) / (2 * (_N - 2))
+                    drop p e2
+                }
+            }
+            drop u k
+        }
+        local best = 1
+        forvalues i = 1/3 {
+            assert T[`i', 1] == real(word("2 3 5", `i'))
+            assert reldif(T[`i', 3], sqrt(S[`i', 1])) < 1e-6
+            nnsreg outcome_index cluster_score, order(`=T[`i', 1]') method(`m') noplot
+            assert T[`i', 2] == rowsof(e(segments))
+            if S[`i', 1] < S[`best', 1] local best = `i'
+        }
+        assert chosen == T[`best', 1] & chosen_segments == T[`best', 2]
+    }
+
+    * equal errors: the smaller order; earlier results and the seed
+    use data/texas_education, clear
+    regress staar_pass spend_pupil
+    scalar ll = e(ll)
+    choose_order staar_pass spend_pupil, minobs(300) repeats(1) seed(1)
+    assert r(order) == 1 & r(segments) == 2
+    assert "`e(cmd)'" == "regress" & e(ll) == ll
+    choose_order staar_pass spend_pupil, repeats(1) seed(5) orders(3/5)
+    matrix A = r(table)
+    choose_order staar_pass spend_pupil, repeats(1) seed(5) orders(3/5)
+    assert mreldif(A, r(table)) == 0
+
+    * errors that differ only in the last digits: the smaller order
+    generate byte three = 1 + (spend_pupil > 11) + (spend_pupil > 14)
+    forvalues s = 1/10 {
+        choose_order staar_pass three, method(ols) repeats(1) seed(`s')
+        matrix A = r(table)
+        forvalues i = 1/`=r(order) - 1' {
+            assert reldif(A[`i', 3], A[r(order), 3]) > 1e-10
+        }
+    }
+    drop three
+
+    * errors leave the data alone
+    describe, short
+    local vars = r(k)
+    foreach c in "generate(z)" "basis(z)" "folds(1)" "repeats(0)" "orders(0)" ///
+        "nosuch(3)" {
+        capture choose_order staar_pass spend_pupil, `c'
+        assert inlist(_rc, 125, 198)
+    }
+    capture choose_order staar_pass spend_pupil in 1/19
+    assert _rc == 2001
+    generate c = _n if _n <= 19
+    capture choose_order staar_pass spend_pupil, vce(cluster c)
+    assert _rc == 2001
+    drop c
+    capture choose_order staar_pass
+    assert _rc == 102
+    describe, short
+    assert r(k) == `vars' & "`e(cmd)'" == "regress"
+}
 
 di as result _n "All nnsreg checks passed."

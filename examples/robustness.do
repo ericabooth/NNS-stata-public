@@ -8,7 +8,7 @@
 *!   3. A noisier version of the clustered design: distance from the true
 *!      curve for nnsreg, npregress, and a spline with percentile knots
 *!   4. The order chosen by cross-validation from the same data
-*!      (choose_order.do): every segment, 1,000 samples from each of the
+*!      (choose_order): every segment, 1,000 samples from each of the
 *!      three designs, next to order 4 in the same samples
 *!
 *! Sections 3 and 4 choose the order with one set of folds, to save time.  For
@@ -39,8 +39,8 @@ local out "examples/output"
 
 // Writes the three example datasets and defines nns_simdata.
 do "examples/simulated_data.do"
-// Defines choose_order and choose_knots.
-do "examples/choose_order.do"
+// Defines choose_knots.  choose_order comes with nnsreg.
+do "examples/choose_knots.do"
 
 // ---------------------------------------------------------------------------
 // 1. Every segment, independent errors

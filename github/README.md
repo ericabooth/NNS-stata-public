@@ -18,7 +18,7 @@ From Stata:
 net install nnsreg, from("https://raw.githubusercontent.com/ericabooth/NNS-stata-public/main/github") replace
 ```
 
-This copies three small simulated datasets (`texas_education.dta`, which the examples in the help file use, `texas_water.dta`, and `clustered_peak_dip.dta`) and `choose_order.do`, a program that chooses the order by cross-validation, into the current folder:
+This copies three small simulated datasets (`texas_education.dta`, which the examples in the help file use, `texas_water.dta`, and `clustered_peak_dip.dta`) into the current folder:
 
 ```stata
 net get nnsreg, from("https://raw.githubusercontent.com/ericabooth/NNS-stata-public/main/github") replace
@@ -81,7 +81,7 @@ nnsreg depvar indepvar [if] [in] [, order(#) noise(mean|median) ///
     generate(newvar) basis(stub)]
 ```
 
-- `order(#)` sets how many levels the partition has. The default, `order(4)`, gives up to nine segments; `order(3)` gives up to five. With a weak relationship (an R-squared of about .25 or less) in a small sample (up to about 250 observations), `order(3)` is often closer to the underlying curve. Its intervals for the slopes are usually less than half as wide. If you expect a peak or dip no wider than about two segments of the default fit, use `order(5)` or `order(6)`, or choose the order by cross-validation with the program in `examples/choose_order.do`.
+- `order(#)` sets how many levels the partition has. The default, `order(4)`, gives up to nine segments; `order(3)` gives up to five. With a weak relationship (an R-squared of about .25 or less) in a small sample (up to about 250 observations), `order(3)` is often closer to the underlying curve. Its intervals for the slopes are usually less than half as wide. If you expect a peak or dip no wider than about two segments of the default fit, use `order(5)` or `order(6)`, or let `choose_order` choose the order by cross-validation, as in `choose_order bpdiast age, seed(1)`. The command comes with `nnsreg`; see `help choose_order`.
 - `method(connect)`, the default, joins the group averages. `method(ols)` fits the same segments by least squares; it is the better choice when the regressor has an extreme value. Which method is closer to the underlying curve depends on what you report. For slopes, with `order(3)` or higher, it is usually `method(connect)`, which also has the smaller standard errors. For fitted values, it is usually `method(ols)` with `order(3)` or lower, and at any order up to 5 if the curve has a sharp peak or dip. On a smooth curve at the default `order(4)`, the two are about equally close in samples of a few hundred observations; with 1,000 or more, `method(ols)` is usually closer if the curve bends clearly. On a smooth curve with `order(5)` or higher, it is usually `method(connect)`, except in samples of many thousands. Near the two ends of the range, among the outer 5 percent of the observations on each side, the fitted values of `method(ols)` are usually closer with `order(3)` and `order(4)`, and the two are about level at higher orders.
 - `partition(xonly)`, the default, splits on the regressor alone, so the knots do not depend on the outcome. For one regressor, the R package NNS normally does the same in `NNS.reg()`. `partition(xy)` also splits on the outcome; it places more knots, but they depend on the outcome.
 - `noise(mean)`, the default, uses means to split the groups and to form the points. `noise(median)` uses medians.

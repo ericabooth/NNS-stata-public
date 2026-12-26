@@ -1,5 +1,6 @@
 {smcl}
 {* *! version 1.6.0  25dec2026}{...}
+{vieweralsosee "choose_order" "help choose_order"}{...}
 {vieweralsosee "[R] regress" "help regress"}{...}
 {vieweralsosee "[R] npregress kernel" "help npregress kernel"}{...}
 {vieweralsosee "[R] lpoly" "help lpoly"}{...}
@@ -106,7 +107,7 @@ After {cmd:method(connect)} with {cmd:partition(xy)} or {cmd:noise(median)}, no 
 {dlgtab:Main}
 
 {phang}
-{opt order(#)} specifies the partition depth.  A larger value allows more line segments.  This can follow curvature more closely, but it can also make the fit more sensitive to local noise.  The default is {cmd:order(4)}, which gives up to nine segments with the default partition; {cmd:order(3)} gives up to five.  With a weak relationship (an R-squared of about .25 or less) in a small sample (up to about 250 observations), {cmd:order(3)} is often closer to the underlying curve.  Its intervals for the slopes are usually less than half as wide.  If you expect a peak or dip no wider than about two segments of the default fit, use {cmd:order(5)} or {cmd:order(6)}.  {it:#} must be a positive integer; {cmd:order(1)} keeps the sample as one group.
+{opt order(#)} specifies the partition depth.  A larger value allows more line segments.  This can follow curvature more closely, but it can also make the fit more sensitive to local noise.  The default is {cmd:order(4)}, which gives up to nine segments with the default partition; {cmd:order(3)} gives up to five.  With a weak relationship (an R-squared of about .25 or less) in a small sample (up to about 250 observations), {cmd:order(3)} is often closer to the underlying curve.  Its intervals for the slopes are usually less than half as wide.  If you expect a peak or dip no wider than about two segments of the default fit, use {cmd:order(5)} or {cmd:order(6)}.  {helpb choose_order}, which comes with {cmd:nnsreg}, compares the orders by cross-validation.  {it:#} must be a positive integer; {cmd:order(1)} keeps the sample as one group.
 
 {phang}
 {opt noise(string)} specifies the center used for partitioning and regression points.  {cmd:noise(mean)}, the default, uses arithmetic means.  {cmd:noise(median)} uses medians and is a useful sensitivity check when the regressor or outcome is skewed or contains outlying values.

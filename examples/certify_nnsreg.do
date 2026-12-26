@@ -2366,6 +2366,13 @@ quietly {
         order(cv, orders(7) repeats(1) seed(1)) minobs(2) partition(xy)
     assert inlist(_rc, 0, 198)
     if _rc == 0 regress staar_pass spend_pupil
+    * a regressor that nnsreg cannot use stops the command before any random
+    * number is drawn, also with seed()
+    generate byte two = mod(_n, 2)
+    local state = c(rngstate)
+    capture nnsreg staar_pass two, order(cv, seed(4)) noplot
+    assert _rc == 198 & c(rngstate) == "`state'"
+    drop two
     generate c = _n if _n <= 19
     capture nnsreg staar_pass spend_pupil, order(cv) vce(cluster c) noplot
     assert _rc == 2001

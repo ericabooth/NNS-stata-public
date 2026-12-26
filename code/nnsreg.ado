@@ -774,11 +774,27 @@ program define nnsreg_cv, rclass sortpreserve
 
     tempname T held
     _estimates hold `held', restore nullok
-    if `"`seed'"' != "" set seed `seed'
     local rows : word count `orders'
     matrix `T' = J(`rows', 3, 0)
     matrix colnames `T' = order segments rmse
     matrix rownames `T' = `orders'
+
+    // The segments in the whole sample.  If nnsreg cannot use these data at
+    // all, its own message appears before the cross-validation starts.
+    local i 0
+    foreach o of local orders {
+        local ++i
+        capture noisily quietly nnsreg `y' `x' if `touse', order(`o') `settings'
+        if _rc {
+            local rc = _rc
+            if `i' > 1 di as error "{p 0 4 2}order(cv) stopped at order `o', in the fit to the whole sample; leave out high orders in orders() or raise minobs(){p_end}"
+            exit `rc'
+        }
+        matrix `T'[`i', 1] = `o'
+        matrix `T'[`i', 2] = rowsof(e(segments))
+    }
+
+    if `"`seed'"' != "" set seed `seed'
     tempvar u fold h e
     quietly {
         generate double `u' = .
@@ -800,7 +816,7 @@ program define nnsreg_cv, rclass sortpreserve
                     if `touse' & `fold' != `k', order(`o') `settings'
                 if _rc {
                     local rc = _rc
-                    di as error "{p 0 4 2}order(cv) stopped at order `o', in a fit without one of the `folds' folds; use fewer folds(), leave out high orders in orders(), or raise minobs(){p_end}"
+                    di as error "{p 0 4 2}order(cv) stopped at order `o', in a fit without one of the `folds' folds; use more folds(), leave out high orders in orders(), or raise minobs(){p_end}"
                     exit `rc'
                 }
                 quietly predict double `h' if `touse' & `fold' == `k'
@@ -817,18 +833,15 @@ program define nnsreg_cv, rclass sortpreserve
     }
     if "`dots'" == "" di ""
 
-    // The segments in the whole sample, and the order with the smallest error.
-    // Differences in the last digits of a double, also around an error of
-    // zero, count as ties, and the lower order is used.
+    // The order with the smallest error.  Differences in the last digits of a
+    // double, also around an error of zero, count as ties, and the lower order
+    // is used.
     quietly summarize `y' if `touse'
     local tiny = 1e-10 * r(sd)
     local best 1
     local i 0
     foreach o of local orders {
         local ++i
-        quietly nnsreg `y' `x' if `touse', order(`o') `settings'
-        matrix `T'[`i', 1] = `o'
-        matrix `T'[`i', 2] = rowsof(e(segments))
         matrix `T'[`i', 3] = sqrt(`T'[`i', 3])
         if `T'[`i', 3] < `T'[`best', 3] * (1 - 1e-10) - `tiny' local best `i'
     }

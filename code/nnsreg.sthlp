@@ -123,7 +123,7 @@ After {cmd:method(connect)} with {cmd:partition(xy)} or {cmd:noise(median)}, no 
 {p 12 16 2}{opth ord:ers(numlist)}, the orders to compare; default is {cmd:orders(1/7)}{p_end}
 {p 12 16 2}{opt fol:ds(#)}, the number of folds; default is {cmd:folds(5)}.  The sample must have at least four times as many observations as there are folds; with many tied values or a small {opt minobs()}, more can be needed.{p_end}
 {p 12 16 2}{opt rep:eats(#)}, the number of times that the sample is divided anew; default is {cmd:repeats(20)}{p_end}
-{p 12 16 2}{opt seed(#)}, the random-number seed.  With the same seed and the same data in the same sort order, {cmd:nnsreg} draws the same folds and chooses the same order again.{p_end}
+{p 12 16 2}{opt seed(#)}, the random-number seed.  With the same seed and the same data in the same sort order, {cmd:nnsreg} draws the same folds and chooses the same order again.  The option sets the seed as {helpb set seed} does, so random numbers that you draw after the command also depend on it.{p_end}
 {p 12 16 2}{opt nodots}, to leave out the dots{p_end}
 
 {pmore}
@@ -244,6 +244,9 @@ package.  This command copies it, {cmd:texas_water.dta}, and
 {cmd:clustered_peak_dip.dta} into the current folder
 ({stata `"net get nnsreg, from("https://raw.githubusercontent.com/ericabooth/NNS-stata-public/main/")"':click to run}):{p_end}
 {p 4 4 0}{cmd:. net get nnsreg, from("https://raw.githubusercontent.com/ericabooth/NNS-stata-public/main/")}{p_end}
+
+{pstd}If you installed {cmd:nnsreg} from the SSC archive, copy them with this command instead:{p_end}
+{p 4 4 0}{cmd:. ssc install nnsreg, all replace}{p_end}
 
 {pstd}Diastolic blood pressure by age; {opt basis()} saves the segments for later use{p_end}
 {phang2}{stata "webuse nhanes2, clear" : . webuse nhanes2, clear}{p_end}

@@ -35,7 +35,7 @@ webuse nhanes2, clear
 nnsreg bpdiast age, vce(robust) basis(age_)
 ```
 
-The output is this table, below a few lines that describe the fit:
+The output is this table, below a few lines that describe the fit. The knots are the ages at which one segment ends and the next begins, and the standard errors treat them as fixed:
 
 ```text
 Slope of each segment, taking the knots as given
@@ -61,7 +61,7 @@ In this sample, diastolic pressure is higher by .3 to .4 mm Hg per year of age u
 
 ![Slope of diastolic blood pressure in each age segment, with 95% confidence intervals](examples/output/readme_slopes.png)
 
-`basis(age_)` saved one variable per segment. In another regression, the coefficient of each variable is the slope of its segment. Here they are the slopes after adjustment for sex, body mass index, and race, with the survey design taken into account. The last command compares the second slope with the first:
+`basis(age_)` saved one variable per segment. When these variables replace age in another regression, the coefficient of each one is the slope of its segment. In the survey regression below, the coefficients are the slopes after adjustment for sex, body mass index, and race. The last command compares the second slope with the first:
 
 ```stata
 svy: regress bpdiast age_* i.sex bmi i.race
@@ -81,14 +81,14 @@ nnsreg depvar indepvar [if] [in] [, order(#) noise(mean|median) ///
     generate(newvar) basis(stub)]
 ```
 
-- `order(#)` sets how many levels the partition has. The default, `order(4)`, gives up to nine segments; `order(3)` gives up to five. With a weak relationship (an R-squared of about .25 or less) in a small sample (up to about 250 observations), `order(3)` is often closer to the underlying curve. Its intervals for the slopes are usually less than half as wide. If you expect a peak or dip no wider than about two segments of the default fit, use `order(5)` or `order(6)`, or let `choose_order` choose the order by cross-validation, as in `choose_order bpdiast age, seed(1)`. The command comes with `nnsreg`; see `help choose_order`.
-- `method(connect)`, the default, joins the group averages. `method(ols)` fits the same segments by least squares; it is the better choice when the regressor has an extreme value. Which method is closer to the underlying curve depends on what you report. For slopes, with `order(3)` or higher, it is usually `method(connect)`, which also has the smaller standard errors. For fitted values, it is usually `method(ols)` with `order(3)` or lower, and at any order up to 5 if the curve has a sharp peak or dip. On a smooth curve at the default `order(4)`, the two are about equally close in samples of a few hundred observations; with 1,000 or more, `method(ols)` is usually closer if the curve bends clearly. On a smooth curve with `order(5)` or higher, it is usually `method(connect)`, except in samples of many thousands. Near the two ends of the range, among the outer 5 percent of the observations on each side, the fitted values of `method(ols)` are usually closer with `order(3)` and `order(4)`, and the two are about level at higher orders.
+- `order(#)` sets the depth of the repeated splits into smaller groups; a higher order allows more and shorter segments. `order(1)` keeps the sample as one group. The default, `order(4)`, gives up to nine segments; `order(3)` gives up to five. With a weak relationship (an R-squared of about .25 or less) in a small sample (up to about 250 observations), `order(3)` is often closer to the underlying curve than `order(4)`, and its confidence intervals for the slopes are usually less than half as wide as those of `order(4)`. If you expect a peak or dip no wider than about two segments of the default fit, use `order(5)` or `order(6)`, or run `choose_order` first; see [Choosing the order](#choosing-the-order).
+- `method(connect)`, the default, joins the group averages. `method(ols)` fits the same segments by least squares; it is the better choice when the regressor has an extreme value. Which method is closer to the underlying curve depends on what you report. For slopes, with `order(3)` or higher, it is usually `method(connect)`, which also has the smaller standard errors. For fitted values, it is usually `method(ols)` with `order(3)` or lower, and at any order up to 5 if the curve has a sharp peak or dip. On a smooth curve at the default `order(4)`, the fitted values of the two methods are about equally close to the curve in samples of a few hundred observations; with 1,000 or more observations, those of `method(ols)` are usually closer if the curve bends clearly. On a smooth curve with `order(5)` or higher, the fitted values of `method(connect)` are usually closer, except in samples of many thousands of observations. Near the two ends of the range, among the outer 5 percent of the observations on each side, the fitted values of `method(ols)` are usually closer with `order(3)` and `order(4)`, and the two are about level at higher orders.
 - `partition(xonly)`, the default, splits on the regressor alone, so the knots do not depend on the outcome. For one regressor, the R package NNS normally does the same in `NNS.reg()`. `partition(xy)` also splits on the outcome; it places more knots, but they depend on the outcome.
-- `noise(mean)`, the default, uses means to split the groups and to form the points. `noise(median)` uses medians.
+- `noise(mean)`, the default, uses means to split the groups and to form the points that the line joins, one per group. `noise(median)` uses medians.
 - `minobs(#)` splits only groups with more than `#` observations (default 8).
 - `vce()` gives robust standard errors, or cluster-robust ones, which also allow observations in the same cluster to be correlated. `hc3` and `hc3 clustvar` are for small samples and few clusters.
 - `fitted` also lists the fitted value at the ends of every segment, and `coefficients` also lists the coefficients of the spline. `slopeplot` graphs the slopes. `noheader` and `notable` leave out the lines above the table and the table itself, so `nnsreg, fitted noheader notable` prints only the fitted values. `slopes` shows the table of segments even with `notable`.
-- `basis(stub)` saves one variable per segment for use in another command, and `generate(newvar)` saves the fitted values. With `partition(xy)`, the data cannot always tell the slopes on the two sides of a knot apart; a note then lists the variables to add up first.
+- `basis(stub)` saves one variable per segment for use in another command, and `generate(newvar)` saves the fitted values. With `partition(xy)`, the data cannot always tell the slopes on the two sides of a knot apart; a note then lists the saved variables to add together before you use them in the other command.
 - `knotlines` marks the knots on the graph, and `graph_opts()` passes options to it. `tx2036style` draws the graph in the Texas 2036 house colors; it is off by default.
 
 After a fit, `predict` gives fitted values, residuals, and the standard error of the fitted values, and `nnsreg` without arguments shows the results again:
@@ -104,28 +104,42 @@ nnsreg, fitted
 
 `nnsreg, coefficients` lists the coefficients of the spline: the first is the slope of the first segment, and `knot1`, `knot2`, and so on are changes in slope. The help file (`help nnsreg`) describes every step of the method.
 
+## Choosing The Order
+
+`nnsreg` uses the order that you type, or 4; it does not search for a better one. If nine segments may be too few or too many, you can run the package's second command, `choose_order`, before `nnsreg`:
+
+```stata
+webuse motorcycle, clear
+choose_order accel time, seed(1)
+nnsreg accel time, order(`r(order)') vce(hc3)
+```
+
+`choose_order` divides the sample at random into five parts, fits `nnsreg` to four of them, and predicts the outcome in the fifth, until each part has been left out once (cross-validation). It does this for the orders from 1 to 7 and with 20 random divisions of the sample. It lists the prediction error of every order, marks the smallest, and stores that order in `r(order)`. It reports no slopes; `nnsreg` does.
+
+It is a separate command because it fits `nnsreg` about 700 times at its default settings, which can take several minutes in a large sample (`repeats(5)` is faster), and because the standard errors of `nnsreg` do not account for an order that the outcome helped to choose. Give `choose_order` the same options as the fit that you want to report, above all `method()`, and say in your report how you chose the order. See `help choose_order`.
+
 ## Reading The Results
 
-- An interval describes the slope at the reported knots: the slope of the line between the expected values of two neighboring group averages (in the first and last segments, of the end point and the nearest group average), or with `method(ols)`, the slope of the best line with those knots. Each interval stands alone, so choose the order before you look at the slopes, and use a stricter level when you test several of them.
-- If cross-validation on the same data chose the order, the intervals are slightly too narrow. In 1,000 samples of each simulated example below, 93 to 95 percent of them contain the slope they describe, against 95 to 97 percent at the default order.
+- An interval describes the slope at the reported knots: the slope of the line between the expected values of two neighboring group averages (in the first and last segments, of the end point and the nearest group average), or with `method(ols)`, the slope of the best line with those knots. The confidence level applies to each interval separately, not to all intervals together, so choose the order before you look at the slopes, and use a higher confidence level (`level()`) when you test several slopes.
+- If you chose the order with `choose_order` on the same data, the confidence intervals are slightly too narrow. In 1,000 samples of each simulated example below, 93 to 95 percent of the 95% intervals then contain the slope they describe, against 95 to 97 percent of the intervals at the default order.
 - Knots are group means (or medians, with `noise(median)`), not estimated thresholds.
 - With fewer than 50 observations in the first or last segment, or with few clusters, use `vce(hc3)` or `vce(hc3 clustvar)`.
-- The fit is descriptive. A bend in the line supports a causal claim only with a research design that does.
+- The fit is descriptive. A bend in the line supports a causal claim only if the research design supports one.
 
 ## Simulated Examples
 
-`examples/test_nnsreg.do` fits three simulated examples and compares the fitted curve with the true one for `nnsreg`, a linear spline with percentile knots, and `npregress`. It shows `nnsreg` at its default order and at the order that cross-validation chooses. `examples/robustness.do` checks how often the 95% interval of each segment contains the slope it describes. Results are in `examples/output/`. All three examples are simulated; they do not describe Texas schools or water systems. In 100 new samples from each design, `method(ols)` at the default order is about as close to the true curve as the kernel regression and the percentile spline, and the default fit is farther from it: its average distance is 3 percent larger than that of `method(ols)` in the water design, 16 percent larger in the education design, and 72 percent larger in the design with a sharp peak and dip.
+`examples/test_nnsreg.do` fits three simulated examples and compares the fitted curve with the true one for `nnsreg`, a linear spline with percentile knots, and `npregress`. It shows `nnsreg` at its default order and at the order that cross-validation chooses. `examples/robustness.do` checks how often the 95% interval of each segment contains the slope it describes. Results are in `examples/output/`. All three examples are simulated; they do not describe Texas schools or water systems. In 100 new samples from each design, `method(ols)` at the default order is about as close to the true curve as the kernel regression and the percentile spline, and the default fit, `method(connect)` at the same order, is farther from the true curve: its average distance from that curve is 3 percent larger than that of `method(ols)` in the water design, 16 percent larger in the education design, and 72 percent larger in the design with a sharp peak and dip.
 
-At the order that cross-validation chooses, both methods are closer to the true curve than the kernel regression in the design with a sharp peak and dip, in at least 97 of the 100 samples. They are also closer on average than the percentile spline when the same rule chooses its number of knots. In the education and water designs, `method(ols)` is closer to the true curve at the default order.
+With the order that `choose_order` chooses, both `method(connect)` and `method(ols)` are closer to the true curve than the kernel regression in at least 97 of the 100 samples of the design with a sharp peak and dip. In that design, they are also closer on average than the percentile spline when cross-validation chooses the number of knots of the spline. In the education and water designs, `method(ols)` is closer to the true curve at the default order than at the order that `choose_order` chooses.
 
 ## Scripts
 
 Run these from the top folder of the repository. Their tables and graphs go to `examples/output/`.
 
 - `examples/certify_nnsreg.do` checks the command in less than a minute against cases small enough to work by hand, against regression points from the R package NNS, and against `regress` and `mkspline`. It also checks `choose_order` against its steps written out.
-- `examples/choose_knots.do` defines `choose_knots`, a program that chooses the number of knots of a spline by the same cross-validation that `choose_order` uses for `nnsreg`. The next three scripts use both.
+- `examples/choose_knots.do` defines `choose_knots`, a program that chooses the number of knots of a spline by the same cross-validation that `choose_order` uses for `nnsreg`. The next three scripts use both `choose_knots` and `choose_order`.
 - `examples/test_nnsreg.do` has more tests, the three simulated examples, and a simulation study with 100 samples per design. It takes about two hours, nearly all of it for choosing the orders.
-- `examples/robustness.do` checks the confidence intervals, at the default order and at the chosen one. It takes a little less than two hours.
+- `examples/robustness.do` checks the confidence intervals, at the default order and at the order that `choose_order` chooses. It takes a little less than two hours.
 - `examples/motorcycle_example.do` fits the motorcycle data of the Stata manuals and compares methods by cross-validation. It takes a little less than two hours.
 - `examples/r_fidelity.R` compares the fit with `NNS.reg()` in the R package NNS.
 - `examples/simulated_data.do` creates the example datasets, `examples/readme_example.do` runs the example above, and `examples/make_sjlogs.do` writes Stata output for LaTeX.
@@ -141,7 +155,7 @@ Run these from the top folder of the repository. Their tables and graphs go to `
 
 ## Changes
 
-- 1.6.0 (2026-12-25): the package has a second command, `choose_order`, which chooses the order by cross-validation. The output of `nnsreg` is the table of segments, and `coefficients` adds the table of changes in slope. Decimals stored as `float` are read as exact decimals, and the legend is below the graph. Results can differ from 1.5.0 with decimal values, with whole numbers above 2^24 (about 16.8 million) stored as `float`, with `partition(xy)`, with `vce()`, and when the regressor has extreme values or is far from zero compared with its range. `e(rank)` can differ when the regressor has much larger values than the outcome.
+- 1.6.0 (2026-12-25): the package has a second command, `choose_order`, which you can run before `nnsreg`. It compares values of `order()` by cross-validation and returns the one with the smallest prediction error. The output of `nnsreg` is the table of segments, and `coefficients` adds the table of changes in slope. Decimals stored as `float` are read as exact decimals, and the legend is below the graph. Results can differ from 1.5.0 with decimal values, with whole numbers above 2^24 (about 16.8 million) stored as `float`, with `partition(xy)`, with `vce()`, and when the regressor has extreme values or is far from zero compared with its range. `e(rank)` can differ when the regressor has much larger values than the outcome.
 - 1.5.0 (2026-12-23): the defaults are `partition(xonly)`, which places the knots from the regressor alone, and `order(4)`, which gives up to nine segments. `method(connect)` reports standard errors and accepts `vce()`; new are `fitted`, `slopeplot`, `basis()`, `noheader`, `notable`, `vce(hc3)`, and `predict, stdp`, and the knots are in `e(knotlist)`. Results differ from 1.4.0, whose defaults were `partition(xy)` and `order(3)` and which also added a point halfway between the two middle regression points.
 - 1.4.0 (2026-12-22): every group of the partition has its own identifier, and regression points with the same x are merged. Typing `nnsreg` alone redisplays the results, so the `bootstrap` prefix works; `e(order_used)` and `e(N_groups)` are new. Results can differ from 1.3.3 at `order(3)` and above and with tied values.
 - 1.3.3 (2026-11-09): works with `set dp comma`. The graph uses the colors of the graph scheme, and `net get nnsreg` copies the example datasets.

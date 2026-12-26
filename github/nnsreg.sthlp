@@ -43,16 +43,16 @@ options {opt level(#)}, {opt fitted}, {opt coefficients}, {opt slopes},
 {synopthdr}
 {synoptline}
 {syntab:Main}
-{synopt:{opt ord:er(#)}}number of levels in the partition; default is {cmd:order(4)}{p_end}
+{synopt:{opt ord:er(#)}}depth of the repeated splits; a higher {it:#} allows more segments; default is {cmd:order(4)}{p_end}
 {synopt:{opt noi:se(string)}}center used to split groups and to form the regression points: {cmd:mean} or {cmd:median}; default is {cmd:noise(mean)}{p_end}
-{synopt:{opt meth:od(string)}}fit type: {cmd:connect} or {cmd:ols}; default is {cmd:method(connect)}{p_end}
-{synopt:{opt part:ition(string)}}partition style: {cmd:xonly} or {cmd:xy}; default is {cmd:partition(xonly)}{p_end}
+{synopt:{opt meth:od(string)}}{cmd:connect} joins the group averages; {cmd:ols} uses least squares with the same knots; default is {cmd:method(connect)}{p_end}
+{synopt:{opt part:ition(string)}}variables on which groups are split: {cmd:xonly}, the regressor; {cmd:xy}, the regressor and the outcome; default is {cmd:partition(xonly)}{p_end}
 {synopt:{opt min:obs(#)}}split only groups with more than {it:#} observations; default is {cmd:minobs(8)}{p_end}
 
 {syntab:Reporting}
 {synopt:{opt l:evel(#)}}set confidence level; default is {cmd:level(95)}{p_end}
 {synopt:{opt vce(vcetype)}}{it:vcetype} may be {opt r:obust}, {opt cl:uster} {it:clustvar}, {opt hc3}, or {opt hc3} {it:clustvar}{p_end}
-{synopt:{opt fit:ted}}also report the fitted value at the two ends and at every knot{p_end}
+{synopt:{opt fit:ted}}also report the fitted value at the smallest and largest value of the regressor and at every knot (where two segments meet){p_end}
 {synopt:{opt coef:ficients}}also report the spline coefficients: the first slope and the changes in slope{p_end}
 {synopt:{opt nohe:ader}}leave out the lines above the table{p_end}
 {synopt:{opt notab:le}}leave out the table of segments{p_end}
@@ -75,8 +75,8 @@ options {opt level(#)}, {opt fitted}, {opt coefficients}, {opt slopes},
 After estimation, {cmd:predict} {dtype} {newvar} {ifin}
 [{cmd:,} {cmd:xb} | {cmdab:r:esiduals} | {cmd:stdp}] computes fitted values
 ({cmd:xb}, the default), residuals, or the standard error of the fitted values,
-which takes the knots as given ({cmd:stdp}).  The spline basis is rebuilt from {cmd:e(knotmat)}, so
-{cmd:predict} also scores observations outside the estimation sample.
+which treats the knots as fixed, although they were found from the data ({cmd:stdp}).  The knots are stored with the results, so
+{cmd:predict} also works for observations outside the estimation sample.
 {cmd:nnsreg} requires Stata 16 or later.
 
 {marker description}{...}
@@ -84,20 +84,20 @@ which takes the knots as given ({cmd:stdp}).  The spline basis is rebuilt from {
 
 {pstd}
 {cmd:nnsreg} fits a univariate Nonlinear Nonparametric Statistics (NNS) regression curve.
-The command splits the data repeatedly at group centers, computes a regression point in each group, and represents the fitted curve as a linear spline with data-derived knots.
+The command splits the observations repeatedly into groups at the group means (or medians).  Each final group gives one regression point: the mean of the regressor and the mean of the outcome in that group.  By default, the fitted curve joins these points with straight lines.  The regressor values of the points are the knots, where the slope can change.  A segment is the part of the line between two neighboring knots, or between the first or last knot and the end of the data.
 
 {pstd}
-The command is most useful when an analyst wants to describe which ranges are relatively flat or steep, inspect where the fitted relationship changes, and check whether those features survive alternative specifications.
+The command is most useful when an analyst wants to describe which ranges are relatively flat or steep, inspect where the fitted relationship changes, and check whether the flat and steep ranges remain with other settings, such as another {opt order()}.
 The output is a table with one row per segment: its range, number of observations, slope, standard error, and confidence interval.
 The same segments can be used in another command, such as a regression with covariates or survey weights; see {opt basis()}.
 
 {pstd}
-{cmd:nnsreg} complements the commands that estimate a smooth curve, such as {helpb npregress} and {helpb lpoly} (in R, the package np; Hayfield and Racine 2008), and {helpb threshold}, which estimates the location of a break.  Use those when the curve itself or the break is the goal.
+{cmd:nnsreg} complements the commands that estimate a smooth curve, such as {helpb npregress} and {helpb lpoly} (in R, the package np; Hayfield and Racine 2008), and {helpb threshold}, which estimates the location of a break.  Use {cmd:npregress} or {cmd:lpoly} when you want the curve itself, and {cmd:threshold} when you want the location of the break.
 
 {pstd}
-The coefficients are posted as a spline basis.  The first coefficient is the first-segment slope.
+The coefficients in {cmd:e(b)} are those of a linear spline, not the slopes in the table of segments.  The first coefficient is the slope of the first segment.
 Coefficients named {cmd:knot1}, {cmd:knot2}, and so on are changes in slope after the NNS-derived knots, whose locations are stored in {cmd:e(knotlist)}.
-The option {opt coefficients} lists them.
+The option {opt coefficients} lists these coefficients.
 This design supports {helpb estimates store}, {helpb estimates table}, {helpb predict}, {helpb lincom}, and coefficient plots, such as those of {cmd:coefplot} (Jann 2014).
 After {cmd:method(connect)} with {cmd:partition(xy)} or {cmd:noise(median)}, no covariance matrix is stored, so {cmd:lincom}, {cmd:test}, and {cmd:estimates table} are not available; {cmd:etable} (Stata 17 or later) still works.
 
@@ -107,7 +107,10 @@ After {cmd:method(connect)} with {cmd:partition(xy)} or {cmd:noise(median)}, no 
 {dlgtab:Main}
 
 {phang}
-{opt order(#)} specifies the partition depth.  A larger value allows more line segments.  This can follow curvature more closely, but it can also make the fit more sensitive to local noise.  The default is {cmd:order(4)}, which gives up to nine segments with the default partition; {cmd:order(3)} gives up to five.  With a weak relationship (an R-squared of about .25 or less) in a small sample (up to about 250 observations), {cmd:order(3)} is often closer to the underlying curve.  Its intervals for the slopes are usually less than half as wide.  If you expect a peak or dip no wider than about two segments of the default fit, use {cmd:order(5)} or {cmd:order(6)}.  {helpb choose_order}, which comes with {cmd:nnsreg}, compares the orders by cross-validation.  {it:#} must be a positive integer; {cmd:order(1)} keeps the sample as one group.
+{opt order(#)} sets the depth of the repeated splits: {cmd:order(1)} keeps the sample as one group, and each higher order adds one round, in which every group with more than {opt minobs()} observations is split.  {cmd:order(4)} has three rounds.  A larger {it:#} allows more line segments.  More segments can follow curvature more closely, but they can also make the fit more sensitive to local noise.  The default is {cmd:order(4)}, which gives up to nine segments with the default partition; {cmd:order(3)} gives up to five.  With a weak relationship (an R-squared of about .25 or less) in a small sample (up to about 250 observations), {cmd:order(3)} is often closer to the underlying curve than {cmd:order(4)}, and its confidence intervals for the slopes are usually less than half as wide as those of {cmd:order(4)}.  If you expect a peak or dip no wider than about two segments of the default fit, use {cmd:order(5)} or {cmd:order(6)}.  {it:#} must be a positive integer.
+
+{pmore}
+{cmd:nnsreg} uses the order that you type, or 4; it does not search for a better one.  If you want the data to help you decide, run the optional command {helpb choose_order} before {cmd:nnsreg}.  It shows how well {cmd:nnsreg} predicts observations left out of the fit at each order from 1 to 7 (cross-validation).  You then type the order that you decide on in {opt order()}.
 
 {phang}
 {opt noise(string)} specifies the center used for partitioning and regression points.  {cmd:noise(mean)}, the default, uses arithmetic means.  {cmd:noise(median)} uses medians and is a useful sensitivity check when the regressor or outcome is skewed or contains outlying values.
@@ -119,7 +122,7 @@ After {cmd:method(connect)} with {cmd:partition(xy)} or {cmd:noise(median)}, no 
 {cmd:method(connect)} connects NNS regression points.  This is the default and is closest to the line-segment construction described in the NNS literature.
 
 {phang2}
-{cmd:method(ols)} uses the same NNS-derived knots but estimates the linear spline coefficients by ordinary least squares, so its in-sample fit is never worse than that of {cmd:method(connect)}.  It is also the better choice when the regressor has an extreme value, because the average of a group that contains one can lie far from the curve.  Which method is closer to the underlying curve depends on what you report.  For slopes, with {cmd:order(3)} or higher, it is usually {cmd:method(connect)}, which also has the smaller standard errors.  For fitted values, it is usually {cmd:method(ols)} with {cmd:order(3)} or lower, and at any order up to 5 if the curve has a sharp peak or dip.  On a smooth curve at the default {cmd:order(4)}, the two are about equally close in samples of a few hundred observations; with 1,000 or more, {cmd:method(ols)} is usually closer if the curve bends clearly.  On a smooth curve with {cmd:order(5)} or higher, it is usually {cmd:method(connect)}, except in samples of many thousands.  Near the two ends of the range of the regressor, among the outer 5 percent of the observations on each side, the fitted values of {cmd:method(ols)} are usually closer with {cmd:order(3)} and {cmd:order(4)}, and the two are about level at higher orders.
+{cmd:method(ols)} uses the same NNS-derived knots but estimates the linear spline coefficients by ordinary least squares, so its in-sample fit is never worse than that of {cmd:method(connect)}.  It is also the better choice when the regressor has an extreme value, because the average of a group that contains one can lie far from the curve.  Which method is closer to the underlying curve depends on what you report.  For slopes, with {cmd:order(3)} or higher, it is usually {cmd:method(connect)}, which also has the smaller standard errors.  For fitted values, it is usually {cmd:method(ols)} with {cmd:order(3)} or lower, and at any order up to 5 if the curve has a sharp peak or dip.  On a smooth curve at the default {cmd:order(4)}, the fitted values of the two methods are about equally close to the curve in samples of a few hundred observations; with 1,000 or more observations, those of {cmd:method(ols)} are usually closer if the curve bends clearly.  On a smooth curve with {cmd:order(5)} or higher, the fitted values of {cmd:method(connect)} are usually closer, except in samples of many thousands of observations.  Near the two ends of the range of the regressor, among the outer 5 percent of the observations on each side, the fitted values of {cmd:method(ols)} are usually closer with {cmd:order(3)} and {cmd:order(4)}, and the two are about level at higher orders.
 
 {phang}
 {opt partition(string)} specifies the partition style.  {cmd:partition(xonly)}, the default, splits groups along the regressor alone, which makes two groups at each split.  Its knots do not depend on the outcome, so the usual standard errors apply to the slopes.  For one regressor, it is the partition that function {cmd:NNS.reg()} normally uses in version 14.3.1 of the R package NNS.  {cmd:partition(xy)} splits on the regressor and the outcome, which makes up to four groups.  It places more knots, but they depend on the outcome; see {help nnsreg##cautions:Reading the results}.
@@ -136,7 +139,7 @@ After {cmd:method(connect)} with {cmd:partition(xy)} or {cmd:noise(median)}, no 
 {opt vce(vcetype)} requests standard errors that allow the error variance to change with the regressor.  {it:vcetype} may be {opt robust}, {opt cluster} {it:clustvar}, {opt hc3}, or {opt hc3} {it:clustvar}.  With {it:clustvar}, they also allow observations in the same cluster to be correlated.  Observations with a missing value of {it:clustvar} are left out before the segments are formed.  {opt hc3} adjusts each residual, or each cluster of residuals, for its leverage, as {helpb regress} does; choose it when the first or last segment has fewer than 50 observations or there are few clusters (see {help nnsreg##cautions:Reading the results}).  Without this option, the standard errors assume independent observations with the same error variance at every value of the regressor.  The option is allowed with {cmd:method(ols)} and with the default form of {cmd:method(connect)}, that is, {cmd:partition(xonly)} and {cmd:noise(mean)}.
 
 {phang}
-{it:The table of segments} is the standard output and is also stored in {cmd:e(segments)}.  Each slope is the sum of the spline coefficients up to that segment, the quantity that the {helpb lincom} example below computes.  An observation at a knot counts in the segment that begins there.  With {cmd:method(connect)}, a slope joins the averages of two neighboring groups, so it also uses observations just outside its range.
+{it:The table of segments} is the standard output and is also stored in {cmd:e(segments)}.  Each slope is the sum of the spline coefficients up to that segment, the quantity that {cmd:lincom spend_pupil + knot1} computes for the second segment in the examples below.  An observation at a knot counts in the segment that begins there.  With {cmd:method(connect)}, a slope is that of the line between the averages of two neighboring groups, so it also uses observations just outside the range of the segment.
 
 {phang}
 {opt fitted} also reports the fitted value at the lowest value of the regressor, at each knot, and at the highest value, which are the ends of the segments, with standard errors and confidence intervals that take the knots as given.  The table is also stored in {cmd:e(fitted)}.  For other values of the regressor, use {cmd:predict} with {cmd:xb} and with {cmd:stdp}.
@@ -172,7 +175,7 @@ its colors from the current graph scheme.  The option must be typed in full.
 {opt generate(newvar)} creates a fitted-value variable for the estimation sample.
 
 {phang}
-{opt basis(stub)} saves one variable per segment, {it:stub}{cmd:1}, {it:stub}{cmd:2}, and so on, to be used in place of the regressor in another command.  Each variable is the part of the regressor that lies in one segment, so its coefficient is the slope of that segment.  In a regression with covariates, it is the adjusted slope.  Such a regression uses least squares, so without covariates and weights it gives the slopes of {cmd:method(ols)}, not those of the default table.  If the other command omits a variable because of collinearity, the coefficients next to it are not the slopes.  This happens with {cmd:partition(xy)} when the data cannot tell the slopes on the two sides of a knot apart; a note then lists the sums of variables to use in their place.  To test whether the slope changes at a knot, compare the coefficients on both sides with {helpb test} or {helpb lincom}.  The variables are created wherever the regressor is not missing.  With {cmd:partition(xonly)} the knots do not depend on the outcome, so the standard errors of the other command apply.  The knots are found without weights.
+{opt basis(stub)} saves one variable per segment, {it:stub}{cmd:1}, {it:stub}{cmd:2}, and so on, to be used in place of the regressor in another command.  Each variable is the part of the regressor that lies in one segment, so its coefficient is the slope of that segment.  In a regression with covariates, it is the adjusted slope.  Such a regression uses least squares, so without covariates and weights it gives the slopes of {cmd:method(ols)}, not those of the default table.  If the other command omits a variable because of collinearity, the coefficients on the neighboring variables are not the slopes of their segments.  This happens with {cmd:partition(xy)} when the data cannot tell the slopes on the two sides of a knot apart; a note then lists the sums of variables to use in their place.  To test whether the slope changes at a knot, compare the coefficients on both sides with {helpb test} or {helpb lincom}.  The variables are created wherever the regressor is not missing.  With {cmd:partition(xonly)} the knots do not depend on the outcome, so the standard errors of the other command apply.  {cmd:nnsreg} finds the knots without weights, even if the other command uses weights.
 
 {marker examples}{...}
 {title:Examples}
@@ -204,7 +207,9 @@ clusters{p_end}
 {phang2}{stata "egen psu_id = group(strata psu)" : . egen psu_id = group(strata psu)}{p_end}
 {phang2}{stata "nnsreg bpdiast age, vce(cluster psu_id)" : . nnsreg bpdiast age, vce(cluster psu_id)}{p_end}
 
-{pstd}Education example: fit NNS connect and NNS OLS, then compare{p_end}
+{pstd}Passing rate ({cmd:staar_pass}) by spending per pupil ({cmd:spend_pupil}):
+fit {cmd:method(connect)} and {cmd:method(ols)}, then compare their coefficients and
+fit statistics{p_end}
 {phang2}{stata "use texas_education, clear" : . use texas_education, clear}{p_end}
 {phang2}{stata "nnsreg staar_pass spend_pupil, method(connect) generate(fit_connect)" : . nnsreg staar_pass spend_pupil, method(connect) generate(fit_connect)}{p_end}
 {phang2}{stata "estimates store edu_connect" : . estimates store edu_connect}{p_end}
@@ -219,14 +224,14 @@ coefficient gives the slope of the last segment.{p_end}
 {phang2}{stata "nnsreg, coefficients noheader" : . nnsreg, coefficients noheader}{p_end}
 {phang2}{stata "lincom spend_pupil + knot1" : . lincom spend_pupil + knot1}{p_end}
 
-{pstd}Sensitivity checks: change order, center, partition style, and minimum group size{p_end}
+{pstd}Sensitivity checks: change the order, the center, the variables on which groups are split, and the minimum group size{p_end}
 {phang2}{stata "nnsreg staar_pass spend_pupil, order(3) noplot" : . nnsreg staar_pass spend_pupil, order(3) noplot}{p_end}
 {phang2}{stata "nnsreg staar_pass spend_pupil, noise(median) noplot" : . nnsreg staar_pass spend_pupil, noise(median) noplot}{p_end}
 {phang2}{stata "nnsreg staar_pass spend_pupil, method(ols) partition(xy) noplot" : . nnsreg staar_pass spend_pupil, method(ols) partition(xy) noplot}{p_end}
 {phang2}{stata "nnsreg staar_pass spend_pupil, minobs(60) noplot" : . nnsreg staar_pass spend_pupil, minobs(60) noplot}{p_end}
 
-{pstd}Prediction after {cmd:nnsreg} (restore the stored OLS fit first, so
-{cmd:predict} scores the {cmd:nnsreg} model){p_end}
+{pstd}Prediction after {cmd:nnsreg}: restore {cmd:edu_ols}, the {cmd:method(ols)}
+fit stored above, so that {cmd:predict} uses it{p_end}
 {phang2}{stata "estimates restore edu_ols" : . estimates restore edu_ols}{p_end}
 {phang2}{stata "predict yhat" : . predict yhat}{p_end}
 {phang2}{stata "predict resid, residuals" : . predict resid, residuals}{p_end}
@@ -235,6 +240,13 @@ coefficient gives the slope of the last segment.{p_end}
 {pstd}Compare with linear regression and kernel regression{p_end}
 {phang2}{stata "regress staar_pass spend_pupil" : . regress staar_pass spend_pupil}{p_end}
 {phang2}{stata "npregress kernel staar_pass spend_pupil" : . npregress kernel staar_pass spend_pupil}{p_end}
+
+{pstd}Decide on the order with the data, in two steps: {helpb choose_order} compares
+the orders from 1 to 7 and stores the one with the smallest prediction error in
+{cmd:r(order)}, and {cmd:nnsreg} then fits the line at that order{p_end}
+{phang2}{stata "webuse motorcycle, clear" : . webuse motorcycle, clear}{p_end}
+{phang2}{stata "choose_order accel time, seed(1)" : . choose_order accel time, seed(1)}{p_end}
+{phang2}{stata "nnsreg accel time, order(`r(order)') vce(hc3)" : . nnsreg accel time, order(`r(order)') vce(hc3)}{p_end}
 
 {pstd}Two scripts in the GitHub repository verify the command; they are not part
 of {cmd:net install}.  {cmd:examples/certify_nnsreg.do} checks it against cases
@@ -254,7 +266,7 @@ and a simulation study:{p_end}
 {p2col 5 20 24 2: Scalars}{p_end}
 {synopt:{cmd:e(N)}}number of observations{p_end}
 {synopt:{cmd:e(N_clust)}}number of clusters, if the standard errors are clustered{p_end}
-{synopt:{cmd:e(N_exact)}}number of observations, or of clusters, that alone support part of the curve; stored if {opt vce()} is specified{p_end}
+{synopt:{cmd:e(N_exact)}}number of observations, or of clusters, without which part of the least-squares spline could not be estimated; stored if {opt vce()} is specified{p_end}
 {synopt:{cmd:e(r2)}}coefficient of determination, 1 - sum(e^2)/sum((y-ybar)^2){p_end}
 {synopt:{cmd:e(r2_a)}}adjusted coefficient of determination{p_end}
 {synopt:{cmd:e(rmse)}}root mean squared error, sqrt(sum(e^2)/(N-k)), where k is the number of coefficients that the data identify{p_end}
@@ -263,8 +275,8 @@ and a simulation study:{p_end}
 {synopt:{cmd:e(F)}}model F statistic; missing for {cmd:method(connect)}, and with {opt vce()} if {cmd:e(rank)} is less than k, as it is when {cmd:e(N_exact)} is above 0, or if there are not more than k clusters{p_end}
 {synopt:{cmd:e(ll)}}log likelihood; missing for {cmd:method(connect)}{p_end}
 {synopt:{cmd:e(ll_0)}}log likelihood of the constant-only model; missing for {cmd:method(connect)}{p_end}
-{synopt:{cmd:e(order)}}partition depth requested{p_end}
-{synopt:{cmd:e(order_used)}}deepest order at which a group was split; 1 if none was{p_end}
+{synopt:{cmd:e(order)}}value of {opt order()}{p_end}
+{synopt:{cmd:e(order_used)}}highest order at which a group was split; 1 if no group was split{p_end}
 {synopt:{cmd:e(N_groups)}}number of groups in the final partition{p_end}
 {synopt:{cmd:e(minobs)}}value of {opt minobs()}{p_end}
 {synopt:{cmd:e(df_m)}}model degrees of freedom{p_end}
@@ -352,7 +364,7 @@ sizes.
 {phang}
 3. {it:Ends.}  At the smallest x, {cmd:nnsreg} fits one line to the
 observations up to the first regression point and another to the observations
-up to halfway there.  The height at this end is the average of the two
+up to halfway between the smallest x and that point.  The height at this end is the average of the two
 predictions, weighted by the number of observations in each fit.  If the first
 fit would use fewer than six observations, or the second would have a single x
 value, the height is the center of the outcome among the observations at the
@@ -428,8 +440,8 @@ start.
 characters.  If the values of the regressor are longer, as with clock times in
 milliseconds, subtract a constant or use a larger unit first, for example,
 hours since the first reading.  Do so as well before you use {cmd:bootstrap} or
-put the variables of {opt basis()} in another command, because standard errors
-from these can be wrong or missing when the regressor is far from zero compared
+put the variables of {opt basis()} in another command, because the standard errors
+of {cmd:bootstrap} or of that command can be wrong or missing when the regressor is far from zero compared
 with its range.  The table of {opt fitted} has room for longer values, and
 {cmd:e(segments)} and {cmd:e(fitted)} have every digit.
 
@@ -452,7 +464,7 @@ between two adjacent knots can contain few observations and, with
 points and can be very steep.  The table shows the count for every range.  With
 {cmd:method(ols)} and {cmd:partition(xy)}, the data may not identify a change in
 slope at every knot.  Knots with the narrowest ranges are then left out first,
-the segments beside such a knot share a slope, and a note gives their number.
+the segments beside such a knot share a slope, and a note gives the number of knots left out.
 Knots can also be left out when values of the regressor are almost equal, closer
 than about 1/10,000 of the distance between two knots.  If such differences have
 no meaning in the data, round the regressor first.
@@ -474,8 +486,8 @@ prints a note.
 {it:Bootstrap.}  Use {cmd:bootstrap _b:} {cmd:nnsreg} ... only if every
 resample gives the same number of knots.  {cmd:bootstrap} does not stop if
 they differ.  It leaves out resamples with a different number of knots, and
-the output shows how many.  After a fit without standard errors, it keeps
-those with more knots, although their coefficients belong to other knots.
+the output shows how many.  The exception is a fit without standard errors: {cmd:bootstrap} then keeps
+resamples with more knots than the original sample, although their coefficients belong to other knots.
 If the number of knots differs, bootstrap a quantity that is defined for every
 resample instead, such as the difference between the fitted values at two chosen
 x values.
@@ -492,19 +504,20 @@ end and the nearest group average).  It is not an interval for the average slope
 bends inside the segment.  A knot is a group mean (or median, with
 {cmd:noise(median)}), not an estimated threshold; to estimate a threshold, see
 {helpb threshold}.  The relationship is
-descriptive unless the research design supports more.
+descriptive unless the research design supports a causal claim.
 
 {pstd}
-Each interval stands alone.  Choose {opt order()} before you look at the
-slopes, and use a stricter level when you test several of them.
+The confidence level applies to each interval separately, not to all intervals
+together.  When you test several slopes, use a higher confidence level; see
+{opt level()}.  Fix {opt order()} before you look at the slopes.  If the order
+comes from {helpb choose_order}, the outcome helped to choose it, and the
+intervals do not account for that; report how you chose the order.
 
 {marker small}{...}
 {pstd}
 With fewer than 50 observations in the first or last segment, the intervals of
 {cmd:vce(robust)} for that segment tend to be too narrow; use {cmd:vce(hc3)}.
-With few clusters, use {cmd:vce(hc3} {it:clustvar}{cmd:)}.  If one observation
-or cluster alone supports part of the least-squares spline, the output of
-{opt vce()} says so; the standard errors beside it are then too small.  With
+With few clusters, such as 30, use {cmd:vce(hc3} {it:clustvar}{cmd:)}.  If one observation or cluster alone supports part of the curve, a note in the output says so; the standard errors for that part are then too small.  With
 {cmd:method(connect)}, the first and last points of the line can each rest on
 a single observation, above all in a small sample or with a higher order; see
 step 3 of {help nnsreg##methods:How the fit is built}.
@@ -517,7 +530,7 @@ step 3 of {help nnsreg##methods:How the fit is built}.
 {pstd}
 {helpb margins} and {cmd:estat} (other than {cmd:estat bootstrap}) are not
 supported, because the coefficients belong to spline terms that are not
-variables in the dataset.  Use the table, {cmd:e(segments)}, or
+variables in the dataset.  For slopes, use the table of segments, {cmd:e(segments)}, or
 {helpb lincom}.
 
 {marker author}{...}

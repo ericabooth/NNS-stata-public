@@ -1,4 +1,4 @@
-*! version 3.1.0  24dec2026
+*! version 3.2.0  25dec2026
 *! Tests, worked examples, and a small simulation study for nnsreg.
 *!
 *!   1. Tests of stored results, predict, the estimation sample, and errors
@@ -73,11 +73,7 @@ end
 capture program drop fit_one
 program define fit_one, rclass
     args method new y x sets seed
-    if "`method'" == "linear" {
-        quietly regress `y' `x'
-        quietly predict double `new', xb
-    }
-    else if inlist("`method'", "kernel", "series") {
+    if inlist("`method'", "kernel", "series") {
         quietly npregress `method' `y' `x'
         quietly predict double `new', mean
     }
@@ -108,7 +104,6 @@ program define fit_one, rclass
     }
 end
 
-local lab_linear   "Linear regression"
 local lab_kernel   "npregress kernel"
 local lab_series   "npregress series"
 local lab_pctile8  "Linear spline, 8 percentile knots"
@@ -121,24 +116,27 @@ foreach o in 3 5 6 {
     local lab_connect`o' "nnsreg, order(`o')"
     local lab_ols`o'     "nnsreg, method(ols) order(`o')"
 }
-local methods linear kernel series pctile8 pctilecv connect4 connectcv ///
-    ols4 olscv connect3 connect5 connect6 ols3 ols5 ols6
+local methods kernel series pctile8 pctilecv connect4 connectcv ols4 olscv ///
+    connect3 connect5 connect6 ols3 ols5 ols6
 
 local y_education staar_pass
 local x_education spend_pupil
 local t_education true_staar
 local d_education texas_education
 local n_education "Education: smooth S-curve"
+local s_education "Slope (percentage points per thousand dollars)"
 local y_water water_loss
 local x_water pipe_age
 local t_water true_loss
 local d_water texas_water
 local n_water "Water: flat, then rising"
+local s_water "Slope (percentage points per year of age)"
 local y_clustered outcome_index
 local x_clustered cluster_score
 local t_clustered true_index
 local d_clustered clustered_peak_dip
 local n_clustered "Clustered: peak and dip"
+local s_clustered "Slope (index points per point of the score)"
 
 // ---------------------------------------------------------------------------
 // 1. Tests
@@ -256,7 +254,8 @@ end
 // ---------------------------------------------------------------------------
 // 2. The three simulated examples
 //    One sample per design.  The true curve is known, so the RMSE from the
-//    true curve shows how well each method recovers it.
+//    true curve shows how well each method recovers it.  The graphs call it the
+//    distance from the true curve.
 // ---------------------------------------------------------------------------
 di _n "=== Section 2: simulated examples ==="
 tempname single
@@ -305,7 +304,7 @@ foreach d in education water clustered {
             (line f_`m' `x', sort lcolor(gs9) lpattern(solid) lwidth(vthick)) ///
             (line `t' `x', sort lcolor(black) lpattern(solid) lwidth(medthin)), ///
             title("`title'", size(medsmall)) ///
-            subtitle("RMSE from the true curve: `=strtrim("`r_`m''")'", size(small)) ///
+            subtitle("Distance from the true curve: `=strtrim("`r_`m''")'", size(small)) ///
             ytitle("") xtitle("") legend(off) name(g_`m', replace) nodraw
         local panels `panels' g_`m'
     }
@@ -332,7 +331,7 @@ foreach d in education water clustered {
     if `one' local which "Cross-validation chooses the default, order(4)."
     graph combine `panels', cols(2) imargin(small) ycommon ///
         iscale(`=cond(`one', "*.8", "*1.3")') ///
-        l1title("Change in `y' per unit of `x'", size(small)) ///
+        l1title("`s_`d''", size(small)) ///
         b1title("`: variable label `x''", size(small)) ///
         note("Thick bars: slope of each segment, with 95% confidence intervals.  Thin line: slope of the true curve." ///
             "`which'", size(`=cond(`one', "vsmall", "small")')) ///
@@ -357,7 +356,7 @@ foreach d in education water clustered {
     graph combine `panels', cols(4) imargin(small) iscale(*1.25) ///
         l1title("`: variable label `y''", size(small)) ///
         b1title("`: variable label `x''", size(small)) ///
-        note("Upper row: method(connect).  Lower row: method(ols).  Numbers: RMSE from the true curve." ///
+        note("Upper row: method(connect).  Lower row: method(ols).  Numbers: distance from the true curve." ///
             "Thin black line: true curve.  Thick gray line: fitted values.", ///
             size(small)) xsize(9) ysize(5.4) name(orders_`d', replace)
     graph export "`out'/`d'_orders.pdf", replace
@@ -383,7 +382,7 @@ use "examples/texas_water.dta", clear
 quietly nnsreg water_loss pipe_age, knotlines ///
     graph_opts(xline(35, lcolor(black) lwidth(medthick)) ///
     xlabel(0(10)80) xmtick(0(5)80) ///
-    note("Dashed lines: knots.  Solid line: the age at which the true slope changes."))
+    note("Dashed lines: knots.  Solid vertical line: the age at which the true curve starts to rise."))
 graph export "`out'/water_knots.pdf", replace
 graph export "`out'/water_knots.png", replace width(2000)
 
@@ -476,10 +475,9 @@ export delimited design method mean_rmse_true sd_rmse_true diff_from_kernel ///
     using "`out'/simulation.csv", replace
 restore
 
-// The graph shows nnsreg at the default and at the chosen order.  Linear
-// regression is left out: its RMSE is several times larger.
-keep if inrange(morder, 2, 9)
-generate byte which = morder - 1
+// The graph shows nnsreg at the default and at the chosen order.
+keep if morder <= 8
+generate byte which = morder
 label define which 1 "kernel" 2 "series" 3 "spline, 8 knots" ///
     4 "spline, chosen knots" 5 "nnsreg" 6 "nnsreg, chosen order" ///
     7 "nnsreg, ols" 8 "nnsreg, ols, chosen order"
@@ -498,7 +496,7 @@ foreach d in education water clustered {
     local width 38
 }
 graph combine sim_education sim_water sim_clustered, cols(3) ///
-    b1title("RMSE from the true curve", size(small)) ///
+    b1title("Distance from the true curve", size(small)) ///
     xsize(8) ysize(4.2) name(simulation, replace)
 graph export "`out'/simulation.pdf", replace
 graph export "`out'/simulation.png", replace width(2400)

@@ -81,15 +81,15 @@ nnsreg depvar indepvar [if] [in] [, order(# | cv[, cv_options]) noise(mean|media
     generate(newvar) basis(stub)]
 ```
 
-- `order(#)` sets the depth of the repeated splits into smaller groups; a higher order allows more and shorter segments. `order(1)` keeps the sample as one group. The default, `order(4)`, gives up to nine segments; `order(3)` gives up to five. With a weak relationship (an R-squared of about .25 or less) in a small sample (up to about 250 observations), `order(3)` is often closer to the underlying curve than `order(4)`, and its confidence intervals for the slopes are usually less than half as wide as those of `order(4)`. If you expect a peak or dip no wider than about two segments of the default fit, use `order(5)` or `order(6)`, or let `order(cv)` choose the order; see [Choosing the order](#choosing-the-order).
-- `method(connect)`, the default, joins the group averages. `method(ols)` fits the same segments by least squares; it is the better choice when the regressor has an extreme value. Which method is closer to the underlying curve depends on what you report. For slopes, with `order(3)` or higher, it is usually `method(connect)`, which also has the smaller standard errors. For fitted values, it is usually `method(ols)` with `order(3)` or lower, and at any order up to 5 if the curve has a sharp peak or dip. On a smooth curve at the default `order(4)`, the fitted values of the two methods are about equally close to the curve in samples of a few hundred observations; with 1,000 or more observations, those of `method(ols)` are usually closer if the curve bends clearly. On a smooth curve with `order(5)` or higher, the fitted values of `method(connect)` are usually closer, except in samples of many thousands of observations. Near the two ends of the range, among the outer 5 percent of the observations on each side, the fitted values of `method(ols)` are usually closer with `order(3)` and `order(4)`, and the two are about level at higher orders.
-- `partition(xonly)`, the default, splits on the regressor alone, so the knots do not depend on the outcome. For one regressor, the R package NNS normally does the same in `NNS.reg()`. `partition(xy)` also splits on the outcome; it places more knots, but they depend on the outcome.
+- `order(#)` sets the depth of the repeated splits into smaller groups. A higher order allows more and shorter segments. `order(1)` keeps the sample as one group. The default, `order(4)`, gives up to nine segments, and `order(3)` gives up to five. With a weak relationship (an R-squared of about .25 or less) in a small sample (up to about 250 observations), `order(3)` is often closer to the underlying curve than `order(4)`, and its confidence intervals for the slopes are usually less than half as wide as those of `order(4)`. If you expect a peak or dip no wider than about two segments of the default fit, use `order(5)` or `order(6)`, or let `order(cv)` choose the order (see [Choosing the order](#choosing-the-order)).
+- `method(connect)`, the default, joins the group averages. `method(ols)` fits the same segments by least squares, and it is the better choice when the regressor has an extreme value. [Choosing the method](#choosing-the-method) describes when each one is closer to the underlying curve.
+- `partition(xonly)`, the default, splits on the regressor alone, so the knots do not depend on the outcome. For one regressor, the R package NNS normally does the same in `NNS.reg()`. `partition(xy)` also splits on the outcome. It places more knots, but they depend on the outcome.
 - `noise(mean)`, the default, uses means to split the groups and to form the points that the line joins, one per group. `noise(median)` uses medians.
 - `minobs(#)` splits only groups with more than `#` observations (default 8).
 - `vce()` gives robust standard errors, or cluster-robust ones, which also allow observations in the same cluster to be correlated. `hc3` and `hc3 clustvar` are for small samples and few clusters.
 - `fitted` also lists the fitted value at the ends of every segment, and `coefficients` also lists the coefficients of the spline. `slopeplot` graphs the slopes. `noheader` and `notable` leave out the lines above the table and the table itself, so `nnsreg, fitted noheader notable` prints only the fitted values. `slopes` shows the table of segments even with `notable`.
-- `basis(stub)` saves one variable per segment for use in another command, and `generate(newvar)` saves the fitted values. With `partition(xy)`, the data cannot always tell the slopes on the two sides of a knot apart; a note then lists the saved variables to add together before you use them in the other command.
-- `knotlines` marks the knots on the graph, and `graph_opts()` passes options to it. `tx2036style` draws the graph in the Texas 2036 house colors; it is off by default.
+- `basis(stub)` saves one variable per segment for use in another command, and `generate(newvar)` saves the fitted values. With `partition(xy)`, the data cannot always tell the slopes on the two sides of a knot apart. When they cannot, a note lists the saved variables to add together before you use them in the other command.
+- `knotlines` marks the knots on the graph, and `graph_opts()` passes options to it. `tx2036style` draws the graph in the Texas 2036 house colors and is off by default.
 
 After a fit, `predict` gives fitted values, residuals, and the standard error of the fitted values, and `nnsreg` without arguments shows the results again:
 
@@ -104,6 +104,19 @@ nnsreg, fitted
 
 `nnsreg, coefficients` lists the coefficients of the spline: the first is the slope of the first segment, and `knot1`, `knot2`, and so on are changes in slope. The help file (`help nnsreg`) describes every step of the method.
 
+## Choosing The Method
+
+At the same order, `method(connect)` and `method(ols)` use the same knots. If the regressor has an extreme value, `method(ols)` is the better choice. Otherwise, the choice depends on what you report.
+
+For slopes, with `order(3)` or higher, `method(connect)` is usually closer to the underlying curve, and it also has the smaller standard errors.
+
+For fitted values, the choice depends on the order, the shape of the curve, the number of observations, and the part of the range:
+
+- With `order(3)` or lower, `method(ols)` is usually closer to the underlying curve. If the curve has a sharp peak or dip, this holds at any order up to 5.
+- On a smooth curve at the default `order(4)`, the two methods are about equally close in samples of a few hundred observations. With 1,000 or more observations, `method(ols)` is usually closer if the curve bends clearly.
+- On a smooth curve with `order(5)` or higher, `method(connect)` is usually closer, except in samples of many thousands of observations.
+- Near the two ends of the range, among the outer 5 percent of the observations on each side, `method(ols)` is usually closer with `order(3)` and `order(4)`, and the two are about level at higher orders.
+
 ## Choosing The Order
 
 `nnsreg` uses `order(4)`, up to nine segments, unless you type another order. If nine segments may be too few or too many, `order(cv)` chooses the order from the data and then reports the slopes at that order:
@@ -115,12 +128,13 @@ nnsreg accel time, order(cv, seed(1)) vce(hc3)
 
 The command divides the sample at random into five parts, fits the line to four of them, and predicts the outcome in the fifth, until each part has been left out once (cross-validation). It does this for the orders from 1 to 7 and with 20 random divisions of the sample. The output lists the prediction error of every order, marks the smallest, and continues with the usual table for that order. The errors are also stored in `e(cv)`.
 
-`order(cv)` fits the line about 700 times: about 10 seconds with 300 observations and a few minutes with 25,000 on a recent computer. A dot appears after each of the 20 divisions, and `order(cv, repeats(5))` takes a quarter of the time. The standard errors do not account for an order that the outcome helped to choose, so say in your report how you chose the order, and show the slopes at the default order as well. The help file describes the other settings: `orders()`, `folds()`, `seed()`, and `nodots`.
+`order(cv)` fits the line about 700 times, which takes about 10 seconds with 300 observations and a few minutes with 25,000 on a recent computer. A dot appears after each of the 20 divisions, and `order(cv, repeats(5))` takes a quarter of the time. The standard errors do not account for an order that the outcome helped to choose, so say in your report how you chose the order, and show the slopes at the default order as well. The help file describes the other settings: `orders()`, `folds()`, `seed()`, and `nodots`.
 
 ## Reading The Results
 
-- An interval describes the slope at the reported knots: the slope of the line between the expected values of two neighboring group averages (in the first and last segments, of the end point and the nearest group average), or with `method(ols)`, the slope of the best line with those knots. The confidence level applies to each interval separately, not to all intervals together, so choose the order before you look at the slopes, and use a higher confidence level (`level()`) when you test several slopes.
-- If `order(cv)` chose the order from the same data, the confidence intervals are slightly too narrow. In 1,000 samples of each simulated example below, 93 to 95 percent of the 95% intervals then contain the slope they describe, against 95 to 97 percent of the intervals at the default order.
+- Each interval is for the slope of one segment, with the knots taken as given. With `method(connect)`, this is the slope of the line between the expected values of two neighboring group averages (in the first and last segments, of the end point and the nearest group average). With `method(ols)`, it is the slope of that segment in the best linear spline with those knots.
+- The confidence level applies to each interval separately, not to all intervals together, so choose the order before you look at the slopes, and use a higher confidence level (`level()`) when you test several slopes.
+- If `order(cv)` chose the order from the same data, the confidence intervals are slightly too narrow. In 1,000 samples of each simulated example in the main README, 93 to 95 percent of the 95% intervals then contain the slope they describe, against 95 to 97 percent of the intervals at the default order.
 - Knots are group means (or medians, with `noise(median)`), not estimated thresholds.
 - With fewer than 50 observations in the first or last segment, or with few clusters, use `vce(hc3)` or `vce(hc3 clustvar)`.
 - The fit is descriptive. A bend in the line supports a causal claim only if the research design supports one.

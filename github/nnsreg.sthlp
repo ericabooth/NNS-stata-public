@@ -75,8 +75,8 @@ options {opt level(#)}, {opt fitted}, {opt coefficients}, {opt slopes},
 {pstd}
 After estimation, {cmd:predict} {dtype} {newvar} {ifin}
 [{cmd:,} {cmd:xb} | {cmdab:r:esiduals} | {cmd:stdp}] computes fitted values
-({cmd:xb}, the default), residuals, or the standard error of the fitted values,
-which treats the knots as fixed, although they were found from the data ({cmd:stdp}).  The knots are stored with the results, so
+({cmd:xb}, the default), residuals, or the standard error of the fitted values
+({cmd:stdp}), which treats the knots as fixed, although they were found from the data.  The knots are stored with the results, so
 {cmd:predict} also works for observations outside the estimation sample.
 {cmd:nnsreg} requires Stata 16 or later.
 
@@ -115,7 +115,7 @@ After {cmd:method(connect)} with {cmd:partition(xy)} or {cmd:noise(median)}, no 
 {cmd:order(cv}[{cmd:,} {it:cv_options}]{cmd:)} chooses the order from the data and then reports the slopes at that order.  {cmd:nnsreg} divides the sample at random into five parts, called folds.  At each order from 1 to 7, it fits the line to four folds and predicts the outcome in the fifth, until every fold has been left out once (five-fold cross-validation).  The knots are formed again in every fit, with the {opt method()}, {opt noise()}, {opt partition()}, and {opt minobs()} that you specify, so the order chosen can differ between {cmd:method(connect)} and {cmd:method(ols)}.  Because one random division can favor an order by chance, {cmd:nnsreg} repeats this with 20 random divisions and uses the order whose average squared prediction error is smallest.  See {help nnsreg##order:Choosing the order} for when to use it and how to read the output.
 
 {pmore}
-{it:This takes time.}  With the default settings, {cmd:nnsreg} fits the line 700 times (7 orders x 5 folds x 20 repeats): about 10 seconds with 300 observations and a few minutes with 25,000 on a recent computer.  A dot appears after every repeat, so 20 dots mean that the comparison is finished.  {cmd:order(cv, repeats(5))} takes a quarter of the time.
+With the default settings, {cmd:nnsreg} fits the line 700 times (7 orders x 5 folds x 20 repeats): about 10 seconds with 300 observations and a few minutes with 25,000 on a recent computer.  A dot appears after every repeat, so 20 dots mean that the comparison is finished.  {cmd:order(cv, repeats(5))} takes a quarter of the time.
 
 {pmore}
 {it:cv_options} are
@@ -198,17 +198,17 @@ its colors from the current graph scheme.  The option must be typed in full.
 {title:Choosing the order}
 
 {pstd}
-{it:You do not have to choose an order.}  Without the option, {cmd:nnsreg} uses {cmd:order(4)},
+You do not have to choose an order.  Without the option, {cmd:nnsreg} uses {cmd:order(4)},
 which gives up to nine segments.  If you fix the order before you look at the data, the confidence
 intervals need no correction for that decision.
 
 {pstd}
-{it:Use order(cv)} if nine segments may be too few, because a graph from {helpb lowess}
+Use {cmd:order(cv)} if nine segments may be too few, because a graph from {helpb lowess}
 or {helpb lpoly} shows a narrow peak or dip, or too many, because the sample is
 small or the relationship is weak.
 
 {pstd}
-{it:The output} first lists the orders that were compared, with the number of
+The output first lists the orders that were compared, with the number of
 segments that each gives in the whole sample and the root mean squared error
 (RMSE) of the predictions for observations that were left out of the fit
 ("held-out RMSE"), in the units of the outcome.  A smaller RMSE means better
@@ -217,12 +217,12 @@ orders have the same RMSE, it is the lower one.  The usual output for
 that order follows.
 
 {pstd}
-{it:If several orders have nearly the same RMSE,} the lower order gives fewer and
+If several orders have nearly the same RMSE, the lower order gives fewer and
 longer segments with narrower confidence intervals.  You can type that order
 yourself, for example, {cmd:order(3)}.
 
 {pstd}
-{it:In your report,} say that cross-validation chose the order, and show the slopes
+In your report, say that cross-validation chose the order, and show the slopes
 at the default order as well.  The standard errors do not account for a choice
 that used the outcome, so the confidence intervals contain the slope that they
 describe slightly less often than at the default order.

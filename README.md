@@ -77,8 +77,7 @@ nnsreg depvar indepvar [if] [in] [, order(# | cv[, cv_options]) noise(mean|media
     method(connect|ols) partition(xonly|xy) minobs(#) level(#) ///
     vce(robust | cluster clustvar | hc3 | hc3 clustvar) fitted ///
     coefficients noheader notable slopes noplot slopeplot knotlines ///
-    tx2036style graph_opts(string) ///
-    generate(newvar) basis(stub)]
+    graph_opts(string) generate(newvar) basis(stub)]
 ```
 
 - `order(#)` sets the depth of the repeated splits into smaller groups. A higher order allows more and shorter segments. `order(1)` keeps the sample as one group. The default, `order(4)`, gives up to nine segments, and `order(3)` gives up to five. With a weak relationship (an R-squared of about .25 or less) in a small sample (up to about 250 observations), `order(3)` is often closer to the underlying curve than `order(4)`, and its confidence intervals for the slopes are usually less than half as wide as those of `order(4)`. If you expect a peak or dip no wider than about two segments of the default fit, use `order(5)` or `order(6)`, or let `order(cv)` choose the order (see [Choosing the order](#choosing-the-order)).
@@ -89,7 +88,7 @@ nnsreg depvar indepvar [if] [in] [, order(# | cv[, cv_options]) noise(mean|media
 - `vce()` gives robust standard errors, or cluster-robust ones, which also allow observations in the same cluster to be correlated. `hc3` and `hc3 clustvar` are for small samples and few clusters.
 - `fitted` also lists the fitted value at the ends of every segment, and `coefficients` also lists the coefficients of the spline. `slopeplot` graphs the slopes. `noheader` leaves out the lines above the table, and `notable` leaves out the table itself. To print only the fitted values, type `nnsreg, fitted noheader notable`. `slopes` shows the table of segments even with `notable`.
 - `basis(stub)` saves one variable per segment for use in another command, and `generate(newvar)` saves the fitted values. With `partition(xy)`, the data cannot always tell the slopes on the two sides of a knot apart. When they cannot, a note lists the saved variables to add together before you use them in the other command.
-- `knotlines` marks the knots on the graph, and `graph_opts()` passes options to it. `tx2036style` draws the graph in the Texas 2036 house colors and is off by default.
+- `knotlines` marks the knots on the graph, and `graph_opts()` passes options to it.
 
 After a fit, `predict` gives fitted values, residuals, and the standard error of the fitted values, and `nnsreg` without arguments shows the results again:
 

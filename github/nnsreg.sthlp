@@ -36,8 +36,7 @@
 Typing {cmd:nnsreg} without a variable list redisplays the last results.  The
 options {opt level(#)}, {opt fitted}, {opt coefficients}, {opt slopes},
 {opt noheader}, {opt notable}, and {opt slopeplot} are allowed.  With
-{opt slopeplot}, so are {opt knotlines}, {opt tx2036style}, and
-{opt graph_opts()}.
+{opt slopeplot}, so are {opt knotlines} and {opt graph_opts()}.
 
 {synoptset 25 tabbed}{...}
 {synopthdr}
@@ -63,7 +62,6 @@ options {opt level(#)}, {opt fitted}, {opt coefficients}, {opt slopes},
 {synopt:{opt nop:lot}}draw no graph{p_end}
 {synopt:{opt slopep:lot}}graph the slope of every segment, instead of the data and the fit{p_end}
 {synopt:{opt knotl:ines}}add vertical lines at the knots{p_end}
-{synopt:{opt tx2036style}}draw the graph in the Texas 2036 house colors{p_end}
 {synopt:{opt graph_opts(string)}}pass additional {help twoway} graph options{p_end}
 
 {syntab:Generate}
@@ -178,11 +176,6 @@ With the default settings, {cmd:nnsreg} fits the line 700 times (7 orders x 5 fo
 
 {phang}
 {opt knotlines} adds vertical dashed lines at the knots.
-
-{phang}
-{opt tx2036style} draws the graph in the Texas 2036 house colors.  This is an
-internal Texas 2036 style and is off by default; without it the graph takes
-its colors from the current graph scheme.  The option must be typed in full.
 
 {phang}
 {opt graph_opts(string)} passes standard {help twoway} options to the graph.

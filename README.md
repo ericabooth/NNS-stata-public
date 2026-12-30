@@ -108,7 +108,7 @@ nnsreg, fitted
 
 At the same order, `method(connect)` and `method(ols)` use the same knots. If the regressor has an extreme value, `method(ols)` is the better choice. Otherwise, the choice depends on what you report.
 
-If you report slopes and use `order(3)` or higher, `method(connect)` is usually closer to the underlying curve. Its standard errors are also smaller.
+If you report slopes and use `order(3)` or higher, the slopes of `method(connect)` are usually closer to those of the underlying curve. Their standard errors are also smaller.
 
 For fitted values, the choice depends on the order, the shape of the curve, the number of observations, and the part of the range:
 

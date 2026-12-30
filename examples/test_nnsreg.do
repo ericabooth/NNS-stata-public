@@ -223,6 +223,8 @@ program define slope_panel
     if "`design'" == "education" local f ///
         36 * exp(-.8 * (x - 11)) / (1 + exp(-.8 * (x - 11)))^2
     if "`design'" == "water" local f (x > 35) * (.4 + .02 * (x - 35))
+    local axis
+    if "`design'" == "water" local axis xlabel(0(10)80) xmtick(0(5)80)
     if "`design'" == "clustered" local f .18 ///
         - 20 / 35 * (x - 24) * exp(-((x - 24)^2) / 35) ///
         + 32 / 18 * (x - 35) * exp(-((x - 35)^2) / 18) ///
@@ -244,7 +246,7 @@ program define slope_panel
         (pcspike s3 s1 s3 s2, lcolor(gs7) lpattern(solid) lwidth(vthick)) ///
         (rcap low high mid, lcolor(gs7) lpattern(solid) lwidth(medthin)), ///
         title("nnsreg, order(`order')", size(medium)) ///
-        ytitle("") xtitle("") legend(off) name(`name', replace) nodraw
+        ytitle("") xtitle("") `axis' legend(off) name(`name', replace) nodraw
     restore
 end
 
